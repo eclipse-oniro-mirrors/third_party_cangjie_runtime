@@ -17,12 +17,28 @@ package std.net
 const SOCK_ADDR_IPV4_LEN: Int64 = 4
 const SOCK_ADDR_IPV6_LEN: Int64 = 16
 const SOCK_ADDR_DOMAIN_LEN: Int64 = 108
-// XXX: TCP use this, while Unix/Udp should be 0xFFFF, but in write/send, we still use this to do checking.
 const SOCK_READ_BUFFER_SIZE: Int32 = 4 * 1024
 const SOCK_WRITE_BUFFER_SIZE: Int32 = 64 * 1024
 const NULL_BYTE = "\0"
 const IPV4_ADDR_LEN: Int64 = 16
 const IPV6_ADDR_LEN: Int64 = 28
+
+/**
+ * A datagram socket treats each send invocation as one atomic packet. A payload
+ * larger than the per-class limit can never be delivered as a single datagram:
+ * UDP is bounded by the protocol limit, while UDS is bounded by the internal
+ * send buffer (SOCK_WRITE_BUFFER_SIZE). Without this check the stream-style
+ * write loop would silently split such payloads into multiple packets. Reject
+ * them up front with a clear error instead.
+ *
+ * @throws SocketException if payloadSize exceeds maxDatagramSize.
+ */
+internal func checkDatagramSingleSendSize(payloadSize: Int64, maxDatagramSize: Int64): Unit {
+    if (payloadSize > maxDatagramSize) {
+        throw SocketException(
+            "Cannot send datagram larger than ${maxDatagramSize} bytes in a single send.")
+    }
+}
 /**
  * CJ_SockCreate domain
  */
@@ -290,5 +306,29 @@ func releaseAddrPointer(handle: CPointerHandle<Byte>, addrPtr: CPointer<SockAddr
     unsafe {
         releaseArrayRawData(handle)
         CJ_RawAddressDestroy(addrPtr)
+    }
+}
+
+/**
+ * Copy the source/peer address written by the kernel into the private buffer
+ * held by `addrPtr` back into the caller's array.
+ * `CJ_RawAddressCreate` only copies the array contents into a private buffer
+ * (copy-in). Syscalls that report an address back (recvfrom/accept) write it
+ * into that private buffer, so without this copy-out step the caller would
+ * always observe all-zero bytes. Must be invoked after the syscall and before
+ * `releaseAddrPointer` destroys the buffer.
+ * Contract: `addr` must be the same array that was passed to `getAddrPointer`
+ * (the private buffer is sized to that array); passing any other array invalidates
+ * the read bound below and causes an out-of-bounds read, because the kernel may
+ * report `addrLen` greater than the buffer size under truncation semantics.
+ */
+func copyOutAddr(addrPtr: CPointer<SockAddr>, addr: Array<Byte>): Unit {
+    unsafe {
+        let sa = addrPtr.read()
+        let bytePtr = CPointer<Byte>(sa.ptr)
+        let copyLen = if (Int64(sa.len) < addr.size) { Int64(sa.len) } else { addr.size }
+        for (i in 0..copyLen) {
+            addr[i] = bytePtr.read(i)
+        }
     }
 }

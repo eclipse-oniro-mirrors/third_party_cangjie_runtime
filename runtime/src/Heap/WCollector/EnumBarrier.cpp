@@ -115,7 +115,7 @@ void EnumBarrier::WriteReference(BaseObject* obj, RefField<false>& field, BaseOb
         if (theCollector.TryUpdateRefField(obj, tmpField, toVersion)) {
             remeberedObject = toVersion;
         } else {
-            remeberedObject = field.GetTargetObject();
+            remeberedObject = tmpField.GetTargetObject();
         }
     } else {
         remeberedObject = tmpField.GetTargetObject();

@@ -823,6 +823,8 @@ public prop family: AddressFamily
 
 Function: Gets the address family of the current [IPSocketAddress](net_package_classes.md#class-ipsocketaddress) object.
 
+Note: The family is determined by the written form of the address: an IPv4-mapped IPv6 address (for example, `::ffff:192.168.0.1`) is an [IPv6Address](net_package_classes.md#class-ipv6address) and therefore reports INET6 rather than the IPv4 family of its RFC 4291 semantics.
+
 Type: [AddressFamily](net_package_structs.md#struct-addressfamily)
 
 ### prop port
@@ -1288,6 +1290,8 @@ public func isIPv4Mapped(): Bool
 ```
 
 Function: Determines whether this [IPv6Address](net_package_classes.md#class-ipv6address) object is an IPv4-mapped address.
+
+Note: This check is about the written form only. The socket APIs in this package do not treat an IPv4-mapped address as its IPv4 equivalent: such an address belongs to the INET6 family, and using it in socket construction, connect or bind may either fail the same-family validation or produce platform-dependent results. To communicate over IPv4, convert it to the equivalent [IPv4Address](net_package_classes.md#class-ipv4address) first.
 
 Returns:
 
@@ -2855,6 +2859,8 @@ Function: Connects to a specific remote address. The configuration can be undone
 
 Only datagrams from this remote address will be accepted. Must be called after `bind`. After this operation, the port will start receiving ICMP messages. If an abnormal message is received, `send/sendTo` may fail.
 
+The remote address must have the same address family as the local one, and the family is determined by the written form of the address: an IPv4-mapped IPv6 address (`::ffff:x.y.z.w`) belongs to INET6. If the local address is IPv4 (for example, `0.0.0.0`) and the remote address is an IPv4-mapped form, [IllegalArgumentException](../../core/core_package_api/core_package_exceptions.md#class-illegalargumentexception) is thrown. Use the dotted IPv4 form or convert the address to the equivalent [IPv4Address](net_package_classes.md#class-ipv4address) first.
+
 Parameters:
 
 - remote: [SocketAddress](net_package_classes.md#class-socketaddress) - The remote address.
@@ -3017,6 +3023,8 @@ public override func sendTo(recipient: SocketAddress, payload: Array<Byte>): Uni
 
 Function: Sends datagrams. May block if insufficient buffer space is available.
 
+The recipient must have the same address family as the local address, and the family is determined by the written form of the address: an IPv4-mapped IPv6 address belongs to INET6 (see `connect`).
+
 Parameters:
 
 - recipient: [SocketAddress](net_package_classes.md#class-socketaddress) - The recipient's address.
@@ -3024,7 +3032,7 @@ Parameters:
 
 Exceptions:
 
-- [SocketException](net_package_exceptions.md#class-socketexception) - Thrown when the size of `payload` exceeds system limits, the system fails to send (e.g., when `connect` is called and an abnormal ICMP message is received), the remote address is a zero address on Windows, or `sendTo` is called after `connect` on macOS.
+- [SocketException](net_package_exceptions.md#class-socketexception) - Thrown when the payload is empty, the size of `payload` exceeds system limits, the system fails to send (e.g., when `connect` is called and an abnormal ICMP message is received), the remote address is a zero address on Windows, or `sendTo` is called after `connect` on macOS.
 
 ### func setSocketOption(Int32, Int32, CPointer\<Unit>, UIntNative)
 
@@ -3118,7 +3126,7 @@ public class UnixDatagramSocket <: DatagramSocket {
 Function: Provides host communication capabilities based on datagrams.
 
 After a [UnixDatagramSocket](net_package_classes.md#class-unixdatagramsocket) instance is created, the `bind()` interface should be explicitly called for binding. `Unix` datagram sockets do not require connection or multiple handshakes with remote endpoints. However, users can also establish and terminate connections with remote endpoints using the `connect/disconnect` interface.
-Unlike UDP, UDS has no packet size limitation, with restrictions coming from the operating system and interface implementation.
+Unlike UDP, UDS has no packet size limitation, with restrictions coming from the operating system and interface implementation. Under the current implementation, the internal send buffer holds 65536 bytes; the payload of a single datagram (one `send`/`sendTo` invocation) exceeding this limit is rejected with a `SocketException`.
 Socket resources need to be explicitly released using the `close` interface. Refer to [DatagramSocket](net_package_interfaces.md#interface-datagramsocket) for more information.
 
 > **Note:**
@@ -3454,7 +3462,7 @@ Parameters:
 
 Exceptions:
 
-- [SocketException](net_package_exceptions.md#class-socketexception) - Thrown when the `payload` size exceeds system limits, the system fails to send (e.g., when `connect` is called and an abnormal ICMP packet is received), or when `sendTo` is called after `connect` on macOS.
+- [SocketException](net_package_exceptions.md#class-socketexception) - Thrown when the payload is empty, the `payload` size exceeds system limits, the system fails to send (e.g., when `connect` is called and an abnormal ICMP packet is received), or when `sendTo` is called after `connect` on macOS.
 
 ### func setSocketOption(Int32, Int32, CPointer\<Unit>, UIntNative)
 

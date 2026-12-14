@@ -110,7 +110,7 @@ void TraceBarrier::WriteReference(BaseObject* obj, RefField<false>& field, BaseO
         if (theCollector.TryUpdateRefField(obj, tmpField, toVersion)) {
             rememberedObject = toVersion;
         } else {
-            rememberedObject = field.GetTargetObject();
+            rememberedObject = tmpField.GetTargetObject();
         }
     } else {
         rememberedObject = tmpField.GetTargetObject();
