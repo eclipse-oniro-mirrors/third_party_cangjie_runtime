@@ -196,9 +196,13 @@ public class UnixDatagramSocket <: DatagramSocket {
      * It also may block in this function invocation if there is not enough
      * output buffer space available for some reason. Depending on the underlying
      * implementation, it may also silently discard a datagram in this case.
+     *
+     * @throws SocketException if the payload size exceeds the capacity (65536 bytes) of the
+     *     internal send buffer for a single datagram send.
      */
     public override func sendTo(recipient: SocketAddress, payload: Array<Byte>): Unit {
         checkUnixSocketAddress(recipient, "recipient")
+        checkDatagramSingleSendSize(payload.size, Int64(SOCK_WRITE_BUFFER_SIZE))
 
         impl.send(payload, recipient)
     }
@@ -208,8 +212,12 @@ public class UnixDatagramSocket <: DatagramSocket {
      * This only works if address has been specified using `connect() ` otherwise will fail immediately.
      *
      * In other aspects, it works the same as regular `sendTo(recipient,payload).
+     *
+     * @throws SocketException if the payload size exceeds the capacity (65536 bytes) of the
+     *     internal send buffer for a single datagram send.
      */
     public func send(payload: Array<Byte>): Unit {
+        checkDatagramSingleSendSize(payload.size, Int64(SOCK_WRITE_BUFFER_SIZE))
         if (OS == "macOS") {
             impl.write(payload)
         } else {
@@ -506,9 +514,13 @@ public class UnixDatagramSocket <: DatagramSocket {
      * It also may block in this function invocation if there is not enough
      * output buffer space available for some reason. Depending on the underlying
      * implementation, it may also silently discard a datagram in this case.
+     *
+     * @throws SocketException if the payload size exceeds the capacity (65536 bytes) of the
+     *     internal send buffer for a single datagram send.
      */
     public override func sendTo(recipient: SocketAddress, payload: Array<Byte>): Unit {
         checkUnixSocketAddress(recipient, "recipient")
+        checkDatagramSingleSendSize(payload.size, Int64(SOCK_WRITE_BUFFER_SIZE))
 
         this.impl.send(payload, recipient)
     }
@@ -518,8 +530,12 @@ public class UnixDatagramSocket <: DatagramSocket {
      * This only works if address has been specified using `connect() ` otherwise will fail immediately.
      *
      * In other aspects, it works the same as regular `sendTo(recipient,payload).
+     *
+     * @throws SocketException if the payload size exceeds the capacity (65536 bytes) of the
+     *     internal send buffer for a single datagram send.
      */
     public func send(payload: Array<Byte>): Unit {
+        checkDatagramSingleSendSize(payload.size, Int64(SOCK_WRITE_BUFFER_SIZE))
         if (OS == "macOS") {
             this.impl.write(payload)
         } else {

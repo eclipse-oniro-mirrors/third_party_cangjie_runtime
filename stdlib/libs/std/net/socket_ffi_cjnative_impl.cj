@@ -638,7 +638,19 @@ class DopraOtherSocketImpl <: DopraSocketImpl<DopraOtherSocketImpl> {
         return (address, Int64(readLen))
     }
 
+    /**
+     * Sends the buffer content as a datagram to the specified destination.
+     *
+     * @throws SocketException if the payload is empty, if the socket is already
+     *         closed, or if the data cannot be sent.
+     */
     public override func send(buffer: Array<Byte>, timeout: ?Duration, destination: SocketAddress): Int64 {
+        if (buffer.size == 0) {
+            // Reject an empty payload explicitly. Otherwise it reaches CJ_SOCKET_BufferWCopy,
+            // which returns 0 for an empty copy size, a value indistinguishable from a closed
+            // socket, and would be misreported as "Socket is already closed".
+            throw SocketException("Cannot send an empty payload to a datagram socket.")
+        }
         var copyLen: Int32 = 0
         unsafe {
             let bufCp = acquireArrayRawData(buffer)
@@ -695,14 +707,17 @@ class DopraOtherSocketImpl <: DopraSocketImpl<DopraOtherSocketImpl> {
     }
 
     private static func createBuffer(handle: Int64, net: SocketNet): CPointer<SocketBuffer> {
+        // Both buffer sizes must be SOCK_WRITE_BUFFER_SIZE for UDP/UNIX:
+        // - wBufSize: the stream write loop chunks payloads by SOCK_WRITE_BUFFER_SIZE
+        //   and CJ_SOCKET_BufferWCopy rejects copyLen larger than wBufSize.
+        // - rBufSize: a 65536-byte datagram can now be sent as a single packet,
+        //   but CJ_SOCKET_ClampWindowSize caps each recv at rBufSize, and POSIX
+        //   recv silently discards the tail of a truncated datagram.
         let readBufferSize = match (net) {
             case TCP => SOCK_READ_BUFFER_SIZE
-            case UDP | UNIX => 0xffffi32
+            case UDP | UNIX => SOCK_WRITE_BUFFER_SIZE
         }
-        let writeBufferSize = match (net) {
-            case TCP => SOCK_WRITE_BUFFER_SIZE
-            case UDP | UNIX => 0xffffi32
-        }
+        let writeBufferSize = SOCK_WRITE_BUFFER_SIZE
 
         let buffer = unsafe { CJ_SOCKET_BufferInit(handle, readBufferSize, writeBufferSize) }
         if (buffer.isNull()) {
