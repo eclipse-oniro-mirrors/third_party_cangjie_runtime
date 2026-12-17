@@ -6838,6 +6838,8 @@ A hash table is a commonly used data structure that enables fast lookup, inserti
 
 Hash tables are characterized by fast lookup, insertion, and deletion operations, typically with O(1) time complexity. Since the underlying array size is dynamic, hash tables do not guarantee immutable element order.
 
+[HashMap](collection_package_class.md#class-hashmapk-v-where-k--hashable--equatablek) uses the value returned by the `hashCode` function in a key's [Hashable](../../core/core_package_api/core_package_interfaces.md#interface-hashable) interface to determine bucket positions and does not protect against adversarial hash collisions. If many keys have the same hash value, or their low-order bits remain highly concentrated after the map's internal mixing and map to the same bucket, entries in that bucket are stored in a linked list and compared one by one. In this case, a single lookup, insertion, or deletion operation has a worst-case time complexity of O(n), and performing n such operations has a worst-case time complexity of O(n²). For keys whose values may come from external input, such as built-in numeric keys, the `hashCode` results are also deterministic and predictable. When handling such untrusted keys, do not treat a predictable hash distribution as a security boundary. Instead, first apply a randomized or keyed transformation to the keys, or evaluate a container such as [TreeMap](collection_package_class.md#class-treemapk-v-where-k--comparablek) / [TreeSet](collection_package_class.md#class-treesett-where-t--comparablet) that does not rely on hash-collision chains.
+
 Parent Types:
 
 - [Map](collection_package_interface.md#interface-mapk-v)\<K, V>
@@ -11124,6 +11126,8 @@ Elements in [HashSet](collection_package_class.md#class-hashsett-where-t--hashab
 > **Tip:**
 >
 > [HashSet](collection_package_class.md#class-hashsett-where-t--hashable--equatablet) is implemented based on [HashMap](collection_package_class.md#class-hashmapk-v-where-k--hashable--equatablek), therefore its capacity, memory layout, and time performance are identical to [HashMap](collection_package_class.md#class-hashmapk-v-where-k--hashable--equatablek).
+
+Consequently, [HashSet](collection_package_class.md#class-hashsett-where-t--hashable--equatablet) has the same collision degradation behavior as [HashMap](collection_package_class.md#class-hashmapk-v-where-k--hashable--equatablek): when many elements have the same hash value, or their low-order bits remain highly concentrated after the map's internal mixing and map to the same bucket, a single operation has a worst-case time complexity of O(n), and performing n such operations has a worst-case time complexity of O(n²).
 
 Parent Types:
 
@@ -16056,6 +16060,8 @@ The primary purpose of this class is to provide an ordered key-value storage str
 
 [TreeMap](collection_package_class.md#class-treemapk-v-where-k--comparablek) can be used in any scenario requiring ordered key-value pair storage, such as databases, caches, lookup tables, etc.
 
+[TreeMap](collection_package_class.md#class-treemapk-v-where-k--comparablek) uses the result of `K`'s `Comparable<K>.compare` to determine key order and uses `Ordering.EQ` to identify equal keys. The comparison must establish a total order: reflexivity (`a.compare(a)` returns `Ordering.EQ`), antisymmetry (if `a.compare(b)` returns `Ordering.LT`, then `b.compare(a)` must return `Ordering.GT`, and vice versa), transitivity, and consistency. If `K` also defines equality semantics, `Ordering.EQ` must agree with that equality. If these requirements are violated, the results of lookup, insertion, removal, and iteration on the [TreeMap](collection_package_class.md#class-treemapk-v-where-k--comparablek) are not guaranteed. An element may be included in `size` and be reachable by iteration while being inaccessible through `get`, `contains`, or `remove`.
+
 Parent Types:
 
 - [OrderedMap](collection_package_interface.md#interface-orderedmapk-v)\<K, V>
@@ -18376,6 +18382,8 @@ Function: An implementation of the [Set](collection_package_interface.md#interfa
 The primary purpose of this class is to provide an ordered element storage structure that enables fast insertion, deletion, and lookup of elements.
 
 [TreeSet](collection_package_class.md#class-treesett-where-t--comparablet) can be used in any scenario requiring ordered element storage, such as databases, caches, lookup tables, etc.
+
+[TreeSet](collection_package_class.md#class-treesett-where-t--comparablet) uses the result of `T`'s `Comparable<T>.compare` to determine element order and uses `Ordering.EQ` to identify equal elements. The comparison must establish a total order: reflexivity (`a.compare(a)` returns `Ordering.EQ`), antisymmetry (if `a.compare(b)` returns `Ordering.LT`, then `b.compare(a)` must return `Ordering.GT`, and vice versa), transitivity, and consistency. If `T` also defines equality semantics, `Ordering.EQ` must agree with that equality. If these requirements are violated, the results of lookup, addition, removal, and iteration on the [TreeSet](collection_package_class.md#class-treesett-where-t--comparablet) are not guaranteed. An element may be included in `size` and be reachable by iteration while being inaccessible through `contains` or `remove`.
 
 Parent Types:
 

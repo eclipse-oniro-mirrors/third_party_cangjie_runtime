@@ -532,13 +532,15 @@ main(): Int64 {
 public prop command: String
 ```
 
-功能：获取进程命令。
+功能：获取进程命令。该信息在创建 `Process` 实例时采集，创建后不再更新；即使进程退出或被回收，已采集成功的命令仍可读取。
 
 类型：[String](../../core/core_package_api/core_package_structs.md#struct-string)
 
 异常：
 
-- [ProcessException](process_package_exceptions.md#class-processexception) - 当进程不存在或对应进程为僵尸进程，无法获取进程命令时，抛出异常。
+- [ProcessException](process_package_exceptions.md#class-processexception) - 当该实例采集到的进程命令不可用时，抛出异常。例如，采集信息时对应进程为僵尸进程，或因其他原因无法获取进程命令。
+
+若进程不存在或在信息采集期间退出，创建实例的操作可能直接抛出异常，不返回实例。
 
 示例：
 
@@ -668,13 +670,15 @@ main(): Int64 {
 public prop name: String
 ```
 
-功能：获取进程名。
+功能：获取进程名。该信息在创建 `Process` 实例时采集，创建后不再更新；即使进程退出或被回收，已采集成功的进程名仍可读取。
 
 类型：[String](../../core/core_package_api/core_package_structs.md#struct-string)
 
 异常：
 
-- [ProcessException](process_package_exceptions.md#class-processexception) - 当进程不存在或对应进程为僵尸进程，无法获取进程名时，抛出异常。
+- [ProcessException](process_package_exceptions.md#class-processexception) - 当该实例采集到的进程名不可用时，抛出异常。例如，采集信息时对应进程为僵尸进程，或因其他原因无法获取进程名。
+
+若进程不存在或在信息采集期间退出，创建实例的操作可能直接抛出异常，不返回实例。
 
 示例：
 
@@ -981,8 +985,8 @@ public static func run(
 
 异常：
 
-- [IllegalArgumentException](../../core/core_package_api/core_package_exceptions.md#class-illegalargumentexception) - 当入参 `command` 包含空字符，或者 `arguments` 数组中字符串中包含空字符，或者 `workingDirectory` 不是存在的目录或为空路径或包含空字符，或者 `environment` 表中 `key` 字符串中包含空字符或 `'='`，或 `value` 字符串中包含空字符，或者 `stdIn`、`stdOut`、`stdErr` 为重定向到文件的模式并且输入的文件已被关闭或删除时，抛出异常。
-- [ProcessException](process_package_exceptions.md#class-processexception) - 当内存分配失败或 `command` 对应的命令不存在时，抛出异常。
+- [IllegalArgumentException](../../core/core_package_api/core_package_exceptions.md#class-illegalargumentexception) - 当入参 `command` 包含空字符，或者 `arguments` 数组中字符串中包含空字符，或者 `workingDirectory` 不是存在的目录或为空路径或包含空字符，或者 `environment` 表中 `key` 字符串中包含空字符或 `'='`，或 `value` 字符串中包含空字符时，抛出异常。
+- [ProcessException](process_package_exceptions.md#class-processexception) - 当内存分配失败，或者 `command` 对应的命令不存在，或者 `stdIn`、`stdOut`、`stdErr` 为重定向到文件的模式并且输入的文件已被关闭或删除时，抛出异常。
 - [TimeoutException](../../core/core_package_api/core_package_exceptions.md#class-timeoutexception) - 当等待子进程超时时，抛出异常。
 
 示例：
@@ -1044,8 +1048,8 @@ public static func runOutput(
 
 异常：
 
-- [IllegalArgumentException](../../core/core_package_api/core_package_exceptions.md#class-illegalargumentexception) - 当入参 `command` 包含空字符，或者 `arguments` 数组中字符串中包含空字符，或者 `workingDirectory` 不是存在的目录或为空路径或包含空字符，或者 `environment` 表中 `key` 字符串中包含空字符或 `'='`，或 `value` 字符串中包含空字符，或者 `stdIn`、`stdOut`、`stdErr` 为重定向到文件的模式并且输入的文件已被关闭或删除时，抛出异常。
-- [ProcessException](process_package_exceptions.md#class-processexception) - 当内存分配失败，或者 `command` 对应的命令不存在，或者子进程不存在，或者标准流读取异常时，抛出异常。
+- [IllegalArgumentException](../../core/core_package_api/core_package_exceptions.md#class-illegalargumentexception) - 当入参 `command` 包含空字符，或者 `arguments` 数组中字符串中包含空字符，或者 `workingDirectory` 不是存在的目录或为空路径或包含空字符，或者 `environment` 表中 `key` 字符串中包含空字符或 `'='`，或 `value` 字符串中包含空字符时，抛出异常。
+- [ProcessException](process_package_exceptions.md#class-processexception) - 当内存分配失败，或者 `command` 对应的命令不存在，或者子进程不存在，或者标准流读取异常，或者 `stdIn`、`stdOut`、`stdErr` 为重定向到文件的模式并且输入的文件已被关闭或删除时，抛出异常。
 
 示例：
 
@@ -1109,8 +1113,8 @@ public static func start(
 
 异常：
 
-- [IllegalArgumentException](../../core/core_package_api/core_package_exceptions.md#class-illegalargumentexception) - 当入参 `command` 包含空字符，或者 `arguments` 数组中字符串中包含空字符，或者 `workingDirectory` 不是存在的目录或为空路径或包含空字符，或者 `environment` 表中 `key` 字符串中包含空字符或 `'='`，或 `value` 字符串中包含空字符，或者 `stdIn`、`stdOut`、`stdErr` 为重定向到文件的模式并且输入的文件已被关闭或删除时，抛出异常。
-- [ProcessException](process_package_exceptions.md#class-processexception) - 当内存分配失败或 `command` 对应的命令不存在时，抛出异常。
+- [IllegalArgumentException](../../core/core_package_api/core_package_exceptions.md#class-illegalargumentexception) - 当入参 `command` 包含空字符，或者 `arguments` 数组中字符串中包含空字符，或者 `workingDirectory` 不是存在的目录或为空路径或包含空字符，或者 `environment` 表中 `key` 字符串中包含空字符或 `'='`，或 `value` 字符串中包含空字符时，抛出异常。
+- [ProcessException](process_package_exceptions.md#class-processexception) - 当内存分配失败，或者 `command` 对应的命令不存在，或者 `stdIn`、`stdOut`、`stdErr` 为重定向到文件的模式并且输入的文件已被关闭或删除时，抛出异常。
 
 示例：
 
@@ -1192,7 +1196,7 @@ main(): Int64 {
 public func terminate(force!: Bool = false): Unit
 ```
 
-功能：终止进程，子进程执行返回结果，包含子进程退出状态（若子进程正常退出，返回子进程退出码，若子进程被信号杀死，返回导致子进程终止的信号编号），进程标准输出结果和进程错误结果。
+功能：终止进程。
 
 参数：
 

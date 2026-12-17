@@ -14,6 +14,10 @@ public struct Array<T> {
 
 T 表示数组的元素类型，T 可以是任意类型。
 
+> **注意：**
+>
+> `Array` 赋值或作为函数参数传递时，共享同一底层数据，对任一副本中元素的修改对其他副本可见；通过区间下标（如 `arr[1..3]`）得到的数组也与原数组共享底层数据。需要完全独立的副本时，应显式调用 `clone()` 进行深拷贝。
+
 ### prop first
 
 ```cangjie
@@ -6120,6 +6124,8 @@ public struct DefaultHasher <: Hasher {
 功能：该结构体提供了默认哈希算法实现。
 
 可以使用一系列 write 函数传入不同数据类型实例，并计算它们的组合哈希值。
+
+`DefaultHasher` 使用固定的算法参数和默认初始值 0，不引入进程级随机种子；相同的写入序列和初始值会产生相同的哈希值。该类型面向通用哈希场景，不提供抗对抗性碰撞或密码学安全性保证。若待哈希数据可能由外部控制，不应将哈希值作为安全边界；应评估实际键类型的 `Hashable.hashCode` 分布，并在必要时对键进行带随机化或密钥化的转换，或采用不依赖哈希碰撞链的处理方式。
 
 父类型：
 
@@ -14352,7 +14358,7 @@ public operator const func *(count: Int64): String
 
 异常：
 
-- [IllegalArgumentException](core_package_exceptions.md#class-illegalargumentexception) - 当试图构造长度超过 [UInt32 的最大值](./core_package_intrinsics.md#uint32) 的字符串时，抛出异常。
+- [IllegalArgumentException](core_package_exceptions.md#class-illegalargumentexception) - 如果 count 为负数，或者试图构造长度超过 [UInt32 的最大值](./core_package_intrinsics.md#uint32) 的字符串时，抛出异常。
 
 示例：
 

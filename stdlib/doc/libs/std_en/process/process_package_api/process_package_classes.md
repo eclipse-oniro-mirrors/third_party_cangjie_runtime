@@ -231,13 +231,15 @@ Exceptions:
 public prop command: String
 ```
 
-Function: Gets the process command.
+Function: Gets the process command. This information is collected when the `Process` instance is created and is not updated afterwards. A successfully collected command remains readable even after the process exits or is reaped.
 
 Type: [String](../../core/core_package_api/core_package_structs.md#struct-string)
 
 Exceptions:
 
-- [ProcessException](process_package_exceptions.md#class-processexception) - Thrown if the process does not exist or is a zombie process.
+- [ProcessException](process_package_exceptions.md#class-processexception) - Thrown when the command collected for this instance is unavailable. For example, the process may be a zombie during information collection, or the command cannot be obtained for other reasons.
+
+If the process does not exist or exits during information collection, the operation that creates the instance may throw an exception instead of returning an instance.
 
 ### prop commandLine <sup>(deprecated)</sup>
 
@@ -281,13 +283,15 @@ Exceptions:
 public prop name: String
 ```
 
-Function: Gets the process name.
+Function: Gets the process name. This information is collected when the `Process` instance is created and is not updated afterwards. A successfully collected name remains readable even after the process exits or is reaped.
 
 Type: [String](../../core/core_package_api/core_package_structs.md#struct-string)
 
 Exceptions:
 
-- [ProcessException](process_package_exceptions.md#class-processexception) - Thrown if the process does not exist or is a zombie process.
+- [ProcessException](process_package_exceptions.md#class-processexception) - Thrown when the name collected for this instance is unavailable. For example, the process may be a zombie during information collection, or the name cannot be obtained for other reasons.
+
+If the process does not exist or exits during information collection, the operation that creates the instance may throw an exception instead of returning an instance.
 
 ### prop pid
 
@@ -422,7 +426,7 @@ Returns:
 Exceptions:
 
 - [IllegalArgumentException](../../core/core_package_api/core_package_exceptions.md#class-illegalargumentexception) - Thrown for invalid parameters.
-- [ProcessException](process_package_exceptions.md#class-processexception) - Thrown if memory allocation fails or command does not exist.
+- [ProcessException](process_package_exceptions.md#class-processexception) - Thrown if memory allocation fails, the `command` does not exist, or `stdIn`, `stdOut`, or `stdErr` is in file mode and the input file is closed or deleted.
 - [TimeoutException](../../core/core_package_api/core_package_exceptions.md#class-timeoutexception) - Thrown when a timeout occurs while waiting for the child process.
 
 ### static func runOutput(String, Array\<String>, ?Path, ?Map\<String, String>, ProcessRedirect, ProcessRedirect, ProcessRedirect) <sup>(deprecated)</sup>

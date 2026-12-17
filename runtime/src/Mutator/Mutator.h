@@ -26,7 +26,9 @@
 #include "Interpreter/Options.h"
 #include "Interpreter/RTInterface.h"
 #include "ObjectModel/RefField.h"
+#if MRT_ENABLE_GENERATIONAL_GC
 #include "Heap/GenerationalGC/RSetTypes.h"
+#endif
 
 
 namespace MapleRuntime {
@@ -595,10 +597,12 @@ private:
 
     ManagedList<BaseObject*> pendingHeapFinalizers;
 
+#if MRT_ENABLE_GENERATIONAL_GC
     RSetRegions localRSetRegions;
 public:
     void RecordLocalRSetSlot(RegionInfo* source, uintptr_t slotAddr);
 private:
+#endif
     SatbBuffer::Node* satbNode = nullptr;
 #if defined(GCINFO_DEBUG) && GCINFO_DEBUG
     GCInfos gcInfos;
