@@ -18,7 +18,9 @@
 #include "Concurrency/ConcurrencyModel.h"
 #include "Heap/Collector/FinalizerProcessor.h"
 #include "Heap/WCollector/WCollector.h"
+#if MRT_ENABLE_GENERATIONAL_GC
 #include "Heap/GenerationalGC/RememberSet.h"
+#endif
 #include "Heap/Allocator/LocalObjectUtil.h"
 #include "Heap/Allocator/RegionSpace.h"
 #include "Heap/Heap.h"
@@ -190,10 +192,12 @@ void Mutator::ResetMutator()
     if (!pendingHeapFinalizers.empty()) {
         Heap::GetHeap().GetFinalizerProcessor().RegisterFinalizers(pendingHeapFinalizers);
     }
+#if MRT_ENABLE_GENERATIONAL_GC
     if (!localRSetRegions.empty()) {
         RememberSet::Instance().MergeFrom(std::move(localRSetRegions));
         localRSetRegions.clear();
     }
+#endif
     ReleaseMutatorLocalAllocatorData(*this);
     uwContext.Reset();
     exceptionWrapper.ClearInfo();
@@ -637,12 +641,14 @@ inline void Mutator::GcPhaseEnum(GCPhase newPhase)
     };
     VisitMutatorRoots(visitor);
 
+#if MRT_ENABLE_GENERATIONAL_GC
     if (newPhase == GCPhase::GC_PHASE_GENERATION_ENUM) {
         // Add local RSet slots as roots: read referenced objects via barrier and push as roots
         // Merge local RSet into global RememberSet
         RememberSet::Instance().MergeFrom(std::move(localRSetRegions));
         localRSetRegions.clear();
     }
+#endif
 }
 
 inline void Mutator::ForwardPendingHeapFinalizers(Collector& collector)
@@ -654,6 +660,7 @@ inline void Mutator::ForwardPendingHeapFinalizers(Collector& collector)
     }
 }
 
+#if MRT_ENABLE_GENERATIONAL_GC
 void Mutator::RecordLocalRSetSlot(RegionInfo* source, uintptr_t slotAddr)
 {
     if (source == nullptr || !source->IsOldRegion() || slotAddr < source->GetRegionStart() ||
@@ -664,6 +671,7 @@ void Mutator::RecordLocalRSetSlot(RegionInfo* source, uintptr_t slotAddr)
     source->MarkRSetSlot(slotIdx);
     localRSetRegions.insert(source);
 }
+#endif
 
 inline void Mutator::GCPhasePreForward(GCPhase newPhase)
 {
@@ -721,11 +729,13 @@ inline void Mutator::GCPhasePreForward(GCPhase newPhase)
     VisitHeapReferences(visitor, derivedPtrVisitor);
     ForwardPendingHeapFinalizers(collector);
 
+#if MRT_ENABLE_GENERATIONAL_GC
     if (newPhase == GCPhase::GC_PHASE_GENERATION_PREFORWARD) {
         // Merge local RSet into global RememberSet
         RememberSet::Instance().MergeFrom(std::move(localRSetRegions));
         localRSetRegions.clear();
     }
+#endif
 }
 
 inline void Mutator::HandleGCPhase(GCPhase newPhase)
@@ -733,7 +743,10 @@ inline void Mutator::HandleGCPhase(GCPhase newPhase)
     switch (newPhase) {
         case GCPhase::GC_PHASE_FINISH:
         case GCPhase::GC_PHASE_FORWARD:
-        case GCPhase::GC_PHASE_GENERATION_FORWARD: {
+#if MRT_ENABLE_GENERATIONAL_GC
+        case GCPhase::GC_PHASE_GENERATION_FORWARD:
+#endif
+        {
             std::lock_guard<std::mutex> lg(mutatorLock);
             if (satbNode != nullptr) {
                 satbNode->Clear();
@@ -741,7 +754,10 @@ inline void Mutator::HandleGCPhase(GCPhase newPhase)
             break;
         }
         case GCPhase::GC_PHASE_ENUM:
-        case GCPhase::GC_PHASE_GENERATION_ENUM: {
+#if MRT_ENABLE_GENERATIONAL_GC
+        case GCPhase::GC_PHASE_GENERATION_ENUM:
+#endif
+        {
             auto& pendingFinalizers = GetPendingHeapFinalizers();
             if (!pendingFinalizers.empty()) {
                 Heap::GetHeap().GetFinalizerProcessor().RegisterFinalizers(pendingFinalizers);
@@ -750,11 +766,15 @@ inline void Mutator::HandleGCPhase(GCPhase newPhase)
             break;
         }
         case GCPhase::GC_PHASE_PREFORWARD:
+#if MRT_ENABLE_GENERATIONAL_GC
         case GCPhase::GC_PHASE_GENERATION_PREFORWARD:
+#endif
             GCPhasePreForward(newPhase);
             break;
         case GCPhase::GC_PHASE_CLEAR_SATB_BUFFER:
+#if MRT_ENABLE_GENERATIONAL_GC
         case GCPhase::GC_PHASE_GENERATION_RECLAIM_SATB_NODE:
+#endif
         case GCPhase::GC_PHASE_RECLAIM_SATB_NODE: {
             std::lock_guard<std::mutex> lg(mutatorLock);
             if (satbNode != nullptr) {
@@ -764,7 +784,9 @@ inline void Mutator::HandleGCPhase(GCPhase newPhase)
             break;
         }
         case GCPhase::GC_PHASE_IDLE:
+#if MRT_ENABLE_GENERATIONAL_GC
         case GCPhase::GC_PHASE_GENERATION_IDLE:
+#endif
             HandleGCPhaseIDLE();
             break;
         default:

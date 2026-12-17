@@ -203,9 +203,11 @@ void RegionInfo::SweepRegion()
     size_t regionSize = GetRegionSize();
     if (IsLargeRegion()) {
         if (!IsSurvivedObject(0)) {
+#if MRT_ENABLE_GENERATIONAL_GC
             if (IsOldRegion()) {
                 ClearRSetSlots(GetRegionStart(), regionSize);
             }
+#endif
             freeSlotList->AddSlot(0, static_cast<uint32_t>(regionSize));
             DLOG(SWEEP, "sweep large region %p [%p, %p) add slot [0, %p)", this, GetRegionStart(),
                 GetRegionEnd(), GetRegionStart() + regionSize);
@@ -237,9 +239,11 @@ void RegionInfo::SweepRegion()
                 inFreeRun = false;
             }
         } else {
+#if MRT_ENABLE_GENERATIONAL_GC
             if (!isValidSlot && IsOldRegion()) {
                 ClearRSetSlots(position, allocSize);
             }
+#endif
             if (!inFreeRun) {
                 freeStartOff = off;
                 freeStart = position;
@@ -764,10 +768,10 @@ RegionInfo* RegionManager::TakeRegion(size_t num, RegionInfo::UnitRole type, boo
         return region;
     }
 
-    // when free regions are not enough for allocation
-    if (num <= GetInactiveUnitCount()) {
-        uintptr_t addr = inactiveZone.fetch_add(size);
-        if (addr < regionHeapEnd - size) {
+    // Reserve inactive units without rolling back over another allocation.
+    uintptr_t addr = inactiveZone.load();
+    while (addr <= regionHeapEnd && size <= regionHeapEnd - addr) {
+        if (inactiveZone.compare_exchange_weak(addr, addr + size)) {
             region = RegionInfo::InitRegionAt(addr, num, type);
             size_t idx = region->GetUnitIdx();
 #ifdef _WIN64
@@ -787,9 +791,8 @@ RegionInfo* RegionManager::TakeRegion(size_t num, RegionInfo::UnitRole type, boo
                 RecordMutatorAssistRegionBytes(region->GetRegionSize());
             }
             return region;
-        } else {
-            (void)inactiveZone.fetch_sub(size);
         }
+        // A failed CAS updates addr; recheck capacity before retrying.
     }
 
     return nullptr;
@@ -1123,7 +1126,11 @@ RegionInfo* RegionManager::AllocateThreadLocalRegion(bool expectPhysicalMem, boo
     if (region != nullptr) {
         {
             GCPhase phase = Heap::GetHeap().GetCollector().GetGCPhase();
-            if (phase == GC_PHASE_GENERATION_TRACE || phase == GC_PHASE_TRACE || phase == GC_PHASE_CLEAR_SATB_BUFFER) {
+            if (phase == GC_PHASE_TRACE || phase == GC_PHASE_CLEAR_SATB_BUFFER
+#if MRT_ENABLE_GENERATIONAL_GC
+                || phase == GC_PHASE_GENERATION_TRACE
+#endif
+            ) {
                 region->SetTraceRegionFlag(1);
             }
             tlRegionList.PrependRegion(region, RegionInfo::RegionType::THREAD_LOCAL_REGION);
@@ -1387,16 +1394,24 @@ uintptr_t RegionManager::AllocPinnedFromFreeList(size_t size)
     std::lock_guard<std::mutex> lock(freePinnedSlotListMutex);
     GCPhase mutatorPhase = Mutator::GetMutator()->GetMutatorPhase();
     // For preventing missing mark, do not allocate object from slot list when gc phase is post trace.
-    if (mutatorPhase == GCPhase::GC_PHASE_POST_TRACE || mutatorPhase == GCPhase::GC_PHASE_GENERATION_POST_TRACE) {
+    if (mutatorPhase == GCPhase::GC_PHASE_POST_TRACE
+#if MRT_ENABLE_GENERATIONAL_GC
+        || mutatorPhase == GCPhase::GC_PHASE_GENERATION_POST_TRACE
+#endif
+    ) {
         return 0;
     }
     uintptr_t allocPtr = freePinnedSlotLists.PopFront(size);
     // For making bitmap comform with live object count, do not mark object repeated.
     if (allocPtr == 0 ||
         (mutatorPhase != GCPhase::GC_PHASE_ENUM &&
+#if MRT_ENABLE_GENERATIONAL_GC
         mutatorPhase != GCPhase::GC_PHASE_GENERATION_ENUM &&
+#endif
         mutatorPhase != GCPhase::GC_PHASE_TRACE &&
+#if MRT_ENABLE_GENERATIONAL_GC
         mutatorPhase != GCPhase::GC_PHASE_GENERATION_TRACE &&
+#endif
         mutatorPhase != GCPhase::GC_PHASE_CLEAR_SATB_BUFFER)) {
         return allocPtr;
     }

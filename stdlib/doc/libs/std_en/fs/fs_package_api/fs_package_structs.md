@@ -711,7 +711,22 @@ Returns:
 public operator func ==(that: FileInfo): Bool
 ```
 
-Function: Determines whether the current [FileInfo](fs_package_structs.md#struct-fileinfo) and another [FileInfo](fs_package_structs.md#struct-fileinfo) correspond to the same file.
+Function: Determines whether the current [FileInfo](fs_package_structs.md#struct-fileinfo) and another [FileInfo](fs_package_structs.md#struct-fileinfo) are equal.
+
+The comparison uses their [path](fs_package_structs.md#prop-path) values: both `path` values were already resolved to absolute paths when the [FileInfo](fs_package_structs.md#struct-fileinfo) was constructed (a relative path is resolved against the current working directory), and each is then normalized before the strings are compared. See [normalize](./fs_package_structs.md#func-normalize) for the normalization rules. The comparison itself is purely string based and performs no file system access.
+
+> **Note:**
+>
+> - This function compares paths, not file entities in the file system.
+>   Different paths that refer to the same file compare as unequal, including
+>   the two paths of a hard link and a symbolic link together with its target.
+>   The comparison is case-sensitive, so on Windows two paths that differ only
+>   in letter case compare as unequal even though the file system usually
+>   ignores case.
+> - To resolve differences in symbolic links and path components such as "..",
+>   call [canonicalize](./fs_package_funcs.md#func-canonicalizepath) on both
+>   paths before comparing. Normalization does not resolve hard links to a
+>   common path, so that case still requires a separate check.
 
 Parameters:
 
@@ -719,7 +734,7 @@ Parameters:
 
 Returns:
 
-- [Bool](../../core/core_package_api/core_package_intrinsics.md#bool) - true indicates the same file; false indicates different files.
+- [Bool](../../core/core_package_api/core_package_intrinsics.md#bool) - true indicates equal; false indicates not equal.
 
 ## struct Path
 
@@ -931,6 +946,23 @@ Windows-specific examples:
 - For path "\\\\Server\\Share\\xx\\yy", returns Path("\\\\Server\\Share\\xx");
 - For path "\\\\?\\UNC\\Server\\Share\\xx\\yy", returns Path("\\\\?\\UNC\\Server\\Share\\xx");
 - For path "\\\\?\\c:\\xx\\yy", returns Path("\\\\?\\c:\\xx").
+
+> **Note:**
+>
+> - A root or UNC root may return itself (`parent` equals the current path), so walking
+>   upward stalls in place. On Windows, for path "//a/b" this property still returns
+>   Path("//a/b"); for path "\\\\a\\b" it still returns Path("\\\\a\\b"). On Linux,
+>   "//a/b" shrinks normally to "/". UNC-root reflexivity is Windows-specific; traversing
+>   upward with only a condition such as `p != root` may loop forever.
+> - When a relative path reaches the top, it returns an empty [Path](./fs_package_structs.md#struct-path)
+>   instance (Path("")), e.g. taking `parent` twice on "a/b" or once on "./"; accessing
+>   `parent`, `fileName`, etc. on that empty instance throws
+>   [IllegalArgumentException](../../core/core_package_api/core_package_exceptions.md#class-illegalargumentexception)
+>   (`Invalid argument 'path': cannot be empty.`). This happens on both platforms.
+> - Before walking upward, check whether the parent equals the current path (reflexive),
+>   or test `isEmpty()` first, to avoid infinite loops and exceptions. These are known
+>   limitations of the current implementation, not yet fixed; no stable terminal form is
+>   guaranteed.
 
 Type: [Path](fs_package_structs.md#struct-path)
 
@@ -1365,6 +1397,13 @@ Normalization rules:
 7. If the result is empty, return Path(".").
 
 Windows-specific: Volume names only undergo separator conversion (/ to \\).
+
+> **Note:**
+>
+> - This method only performs string normalization: it does not access the file system, resolve symbolic links, or recognize device paths; ".." is folded purely lexically.
+> - On Windows, paths with the `\\?\` prefix (including `\\?\UNC\`) also have ".." folded lexically, but Win32 passes such paths to the file system as-is without normalization, so the folded result may not match the actual file system semantics.
+> - The result is not guaranteed to match [func canonicalize](./fs_package_funcs.md#func-canonicalizepath): this method only folds strings, whereas canonicalize accesses the file system, so a `\\?\` path containing ".." may cause canonicalize to throw FSException while normalize returns the folded path normally.
+> - On Linux, the backslash is an ordinary character, and the above device-prefix behavior does not apply.
 
 Returns:
 

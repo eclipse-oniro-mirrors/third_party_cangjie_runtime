@@ -32,11 +32,15 @@ set(CMAKE_OBJDUMP "objdump")
 set(CMAKE_ASM_COMPILER "${CMAKE_C_COMPILER}")
 
 # compile flags
+option(CANGJIE_ENABLE_WERROR "Enable -Wall -Wextra warnings" ON)
+set(CANGJIE_WARNING_FLAGS "-Wall -Wextra")
+if(NOT CANGJIE_ENABLE_WERROR)
+    set(CANGJIE_WARNING_FLAGS)
+endif()
 set(CMAKE_C_FLAGS
     "-D_FORTIFY_SOURCE=2 \
     -O2 \
-    -Wall \
-    -Wextra \
+    ${CANGJIE_WARNING_FLAGS} \
     -Wfloat-equal \
     -Wvla \
     -Wswitch-default \
@@ -68,8 +72,7 @@ set(CMAKE_C_FLAGS
 set(CMAKE_CXX_FLAGS
     "-D_FORTIFY_SOURCE=2 \
     -O2 \
-    -Wall \
-    -Wextra \
+    ${CANGJIE_WARNING_FLAGS} \
     -Wfloat-equal \
     -Wvla \
     -Wswitch-default \

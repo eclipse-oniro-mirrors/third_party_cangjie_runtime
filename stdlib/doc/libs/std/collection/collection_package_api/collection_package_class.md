@@ -7266,6 +7266,8 @@ public class HashMap<K, V> <: Map<K, V> where K <: Hashable & Equatable<K> {
 
 哈希表的特点是快速的查找、插入和删除操作，时间复杂度通常是 O(1)。由于哈希表底层的数组大小是动态的，所以哈希表不能保证元素的顺序不可变。
 
+[HashMap](collection_package_class.md#class-hashmapk-v-where-k--hashable--equatablek) 使用键的 [Hashable](../../core/core_package_api/core_package_interfaces.md#interface-hashable) 接口中 `hashCode` 函数的返回值确定桶位置，不提供对抗性哈希碰撞防护。若大量键具有相同的哈希值，或经内部转换后低位高度集中并映射到同一桶，桶内条目采用链表存储并逐项比较；此时单次查找、插入或删除操作的最坏时间复杂度为 O(n)，连续执行 n 次此类操作的最坏时间复杂度为 O(n²)。对于取值可能来自外部输入的键，例如内置数值键，其 `hashCode` 结果也是确定性的，可被预测。处理此类不可信键时，不应将可预测的哈希分布作为安全边界；可以先对键进行带随机化或密钥化的转换，或评估使用 [TreeMap](collection_package_class.md#class-treemapk-v-where-k--comparablek) / [TreeSet](collection_package_class.md#class-treesett-where-t--comparablet) 等不依赖哈希碰撞链的容器。
+
 父类型：
 
 - [Map](collection_package_interface.md#interface-mapk-v)\<K, V>
@@ -11860,6 +11862,8 @@ public class HashSet<T> <: Set<T> where T <: Hashable & Equatable<T> {
 > **提示：**
 >
 > [HashSet](collection_package_class.md#class-hashsett-where-t--hashable--equatablet) 是基于 [HashMap](collection_package_class.md#class-hashmapk-v-where-k--hashable--equatablek) 实现的，因此 [HashSet](collection_package_class.md#class-hashsett-where-t--hashable--equatablet) 的容量、内存布局、时间性能等都和 [HashMap](collection_package_class.md#class-hashmapk-v-where-k--hashable--equatablek) 相同。
+
+因此，[HashSet](collection_package_class.md#class-hashsett-where-t--hashable--equatablet) 具有与 [HashMap](collection_package_class.md#class-hashmapk-v-where-k--hashable--equatablek) 相同的碰撞退化行为：当大量元素具有相同的哈希值，或经内部转换后低位高度集中并映射到同一桶时，单次操作的最坏时间复杂度为 O(n)，连续执行 n 次此类操作的最坏时间复杂度为 O(n²)。
 
 父类型：
 
@@ -16741,6 +16745,8 @@ public class TreeMap<K, V> <: OrderedMap<K, V> where K <: Comparable<K> {
 
 [TreeMap](collection_package_class.md#class-treemapk-v-where-k--comparablek) 可以用于任何需要有序键值对存储的场景，例如数据库、缓存、查找表等。
 
+[TreeMap](collection_package_class.md#class-treemapk-v-where-k--comparablek) 使用 `K` 的 `Comparable<K>.compare` 结果确定键的顺序，并以 `Ordering.EQ` 判断两个键是否相同。`compare` 必须满足全序关系：自反性（`a.compare(a)` 返回 `Ordering.EQ`）、反对称性（若 `a.compare(b)` 返回 `Ordering.LT`，则 `b.compare(a)` 必须返回 `Ordering.GT`，反之亦然）、传递性和一致性。如果 `K` 还定义了相等语义，则 `Ordering.EQ` 应与该相等语义一致。违反上述要求时，[TreeMap](collection_package_class.md#class-treemapk-v-where-k--comparablek) 的查找、插入、删除、遍历等操作结果不受保证，元素可能已被计入 `size` 且可通过遍历访问，但无法通过 `get`、`contains` 或 `remove` 访问。
+
 父类型：
 
 - [OrderedMap](collection_package_interface.md#interface-orderedmapk-v)\<K, V>
@@ -18981,6 +18987,8 @@ public class TreeSet<T> <: OrderedSet<T> where T <: Comparable<T> {
 这个类的主要目的是提供一个有序的元素存储结构，它可以快速地插入、删除、查找元素。
 
 [TreeSet](collection_package_class.md#class-treesett-where-t--comparablet) 可以用于任何需要有序元素存储的场景，例如数据库、缓存、查找表等。
+
+[TreeSet](collection_package_class.md#class-treesett-where-t--comparablet) 使用 `T` 的 `Comparable<T>.compare` 结果确定元素的顺序，并以 `Ordering.EQ` 判断两个元素是否相同。`compare` 必须满足全序关系：自反性（`a.compare(a)` 返回 `Ordering.EQ`）、反对称性（若 `a.compare(b)` 返回 `Ordering.LT`，则 `b.compare(a)` 必须返回 `Ordering.GT`，反之亦然）、传递性和一致性。如果 `T` 还定义了相等语义，则 `Ordering.EQ` 应与该相等语义一致。违反上述要求时，[TreeSet](collection_package_class.md#class-treesett-where-t--comparablet) 的查找、添加、删除、遍历等操作结果不受保证，元素可能已被计入 `size` 且可通过遍历访问，但无法通过 `contains` 或 `remove` 访问。
 
 父类型：
 

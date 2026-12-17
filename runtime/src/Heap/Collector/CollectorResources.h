@@ -117,7 +117,11 @@ private:
 #endif
     CollectorProxy& collectorProxy;
     FinalizerProcessor finalizerProcessor;
+#if MRT_ENABLE_GENERATIONAL_GC
     GenerationalGCStats gcStats;
+#else
+    GCStats gcStats;
+#endif
 };
 } // namespace MapleRuntime
 #endif // MRT_COLLECTOR_RESOURCES_H

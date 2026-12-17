@@ -179,6 +179,7 @@ public static func resolve(family: AddressFamily, domain: String): Array<IPAddre
 >
 > - 此接口只负责解析字面量 IP 或 DNS 域名，本身不提供 DNS 重绑定防护，也不会过滤回环、私网、链路本地、未指定地址或组播地址。
 > - 当 `domain` 来自不可信输入时，调用方应在发起连接前校验解析结果，例如仅允许 `isGlobalUnicast()` 的地址，以避免 SSRF、内网探测或访问本地服务等风险。
+> - 仅接受标准形式的 IP 字面量（IPv4 为点分十进制，IPv6 为冒分十六进制）。其他会被部分系统解析器接受的非标准数字写法（如十进制整数 `"2130706433"`、八进制 `"0177.0.0.1"`、十六进制 `"0x7f000001"` 或 `"0x7f.0.0.1"`）会被拒绝并返回空数组；此类输入应改用标准形式（如用 `"127.0.0.1"` 代替 `"0x7f000001"`）。
 
 参数：
 
@@ -219,6 +220,7 @@ public static func resolve(domain: String): Array<IPAddress>
 >
 > - 此接口只负责解析字面量 IP 或 DNS 域名，本身不提供 DNS 重绑定防护，也不会过滤回环、私网、链路本地、未指定地址或组播地址。
 > - 当 `domain` 来自不可信输入时，调用方应在发起连接前校验解析结果，例如仅允许 `isGlobalUnicast()` 的地址，以避免 SSRF、内网探测或访问本地服务等风险。
+> - 仅接受标准形式的 IP 字面量（IPv4 为点分十进制，IPv6 为冒分十六进制）。其他会被部分系统解析器接受的非标准数字写法（如十进制整数 `"2130706433"`、八进制 `"0177.0.0.1"`、十六进制 `"0x7f000001"` 或 `"0x7f.0.0.1"`）会被拒绝并返回空数组；此类输入应改用标准形式（如用 `"127.0.0.1"` 代替 `"0x7f000001"`）。
 
 参数：
 
@@ -2159,11 +2161,11 @@ IPv4地址: 192.168.1.2
 public init(bits: UInt32)
 ```
 
-功能：根据本机字节序 [UInt32](../../core/core_package_api/core_package_intrinsics.md#uint32) 值构造 [IPv4Address](net_package_classes.md#class-ipv4address) 地址。
+功能：根据大端序（网络字节序）[UInt32](../../core/core_package_api/core_package_intrinsics.md#uint32) 值构造 [IPv4Address](net_package_classes.md#class-ipv4address) 地址。
 
 参数：
 
-- bits: [UInt32](../../core/core_package_api/core_package_intrinsics.md#uint32) - 本机字节序 [UInt32](../../core/core_package_api/core_package_intrinsics.md#uint32) 值。
+- bits: [UInt32](../../core/core_package_api/core_package_intrinsics.md#uint32) - 大端序（网络字节序）[UInt32](../../core/core_package_api/core_package_intrinsics.md#uint32) 值。
 
 示例：
 
@@ -2566,11 +2568,11 @@ main() {
 public func toBits(): UInt32
 ```
 
-功能：此 [IPv4Address](net_package_classes.md#class-ipv4address) 地址转换为本机字节序的 [UInt32](../../core/core_package_api/core_package_intrinsics.md#uint32) 值。
+功能：此 [IPv4Address](net_package_classes.md#class-ipv4address) 地址转换为大端序（网络字节序）的 [UInt32](../../core/core_package_api/core_package_intrinsics.md#uint32) 值。
 
 返回值：
 
-- [UInt32](../../core/core_package_api/core_package_intrinsics.md#uint32) - 本机字节序的 [UInt32](../../core/core_package_api/core_package_intrinsics.md#uint32) 值。
+- [UInt32](../../core/core_package_api/core_package_intrinsics.md#uint32) - 大端序（网络字节序）的 [UInt32](../../core/core_package_api/core_package_intrinsics.md#uint32) 值。
 
 示例：
 
@@ -3883,6 +3885,8 @@ public class RawSocket {
 功能：[RawSocket](net_package_classes.md#class-rawsocket) 提供了套接字的基本功能。
 
 可以访问特定通信域（domain）、类型（type）和协议（protocol）组合的套接字。Socket 包已经提供了 TCP、 UDP 等常用网络协议的支持，因此，该类型适用于其他类型的网络编程需求。
+
+套接字需要通过 `close` 接口显式关闭。若未显式关闭，实例在被垃圾回收后不保证立即释放底层套接字资源，可能造成资源泄漏。
 
 > **注意：**
 >
@@ -5214,7 +5218,7 @@ public class TcpServerSocket <: ServerSocket {
 
 套接字被创建后，可通过属性和 `setSocketOptionXX` 接口配置属性。
 启动监听需要调用 `bind()` 将套接字绑定到本地端口。`accept()` 接口将接受 TCP 连接，阻塞等待连接，若队列中已有连接，则可立即返回。
-套接字需要通过 close 显式关闭。
+套接字需要通过 close 显式关闭。若未显式关闭，实例在被垃圾回收后不保证立即释放底层套接字资源，可能造成资源泄漏。
 
 父类型：
 
@@ -5266,6 +5270,8 @@ public mut prop bindToDevice: ?String
 ```
 
 功能：设置和读取绑定网卡。
+
+该选项为操作系统提示，是否生效取决于平台支持情况；Windows 平台不支持该选项，设置的值仅被保存，不会应用到底层套接字。
 
 类型：?[String](../../core/core_package_api/core_package_structs.md#struct-string)
 
@@ -6163,7 +6169,7 @@ public class TcpSocket <: StreamingSocket & Equatable<TcpSocket> & Hashable {
 
 功能：请求 TCP 连接的客户端。
 
-当实例对象被创建后，可使用 `connect` 函数创建连接，并在结束时显式执行 `close` 操作。
+当实例对象被创建后，可使用 `connect` 函数创建连接，并在结束时显式执行 `close` 操作。若未显式执行 `close`，实例在被垃圾回收后不保证立即释放底层套接字资源，可能造成资源泄漏。
 该类型继承自 [StreamingSocket](net_package_interfaces.md#interface-streamingsocket)， 可参阅 [StreamingSocket](net_package_interfaces.md#interface-streamingsocket) 章节获取更多信息。
 
 父类型：
@@ -6179,6 +6185,8 @@ public mut prop bindToDevice: ?String
 ```
 
 功能：设置和读取绑定网卡。
+
+该选项为操作系统提示，是否生效取决于平台支持情况；Windows 平台不支持该选项，设置的值仅被保存，不会应用到底层套接字。
 
 类型：?[String](../../core/core_package_api/core_package_structs.md#struct-string)
 
@@ -6213,6 +6221,11 @@ public mut prop keepAlive: ?SocketKeepAliveConfig
 功能：设置和读取保活属性，`None` 表示关闭保活。
 
 用户未设置时将使用系统默认配置。设置此配置可能会被延迟或被系统忽略，取决于系统的处理能力。
+
+> **说明：**
+>
+> - 该属性读取返回的是此前用户设置的配置值，并不代表操作系统实际生效的保活参数。
+> - 操作系统实际生效的保活参数可通过 `getSocketOptionIntNative(OptionLevel.TCP, OptionName.TCP_KEEPIDLE / TCP_KEEPINTVL / TCP_KEEPCNT)` 查询，各选项是否支持因平台而异。
 
 类型：?[SocketKeepAliveConfig](net_package_structs.md#struct-socketkeepaliveconfig)
 
@@ -6294,6 +6307,8 @@ public mut prop linger: ?Duration
 > **说明：**
 >
 > - 如果 `SO_LINGER` 被设置为 `Some(v)`，当套接字关闭时，如果还有等待的字节流，我们将在关闭连接前等待 `v` 时间，如果超过时间，字节流还未被发送，连接将会被异常终止（通过 RST 报文关闭）。
+> - 如果 `SO_LINGER` 被设置为 `Some(Duration.Zero)`，套接字关闭时连接将被立即异常终止（通过 RST 报文关闭）。
+> - linger 的时间粒度为秒，小于 1 秒的正值将按 1 秒生效。
 > - 如果 `SO_LINGER` 被设置为 `None`，当套接字关闭时，连接将被立即关闭，如果当前等待发送的字符，使用 FIN-ACK 关闭连接，当还有剩余待发送的字符时，使用 RST 关闭连接。
 
 类型：?[Duration](../../core/core_package_api/core_package_structs.md#struct-duration)
@@ -6445,13 +6460,13 @@ noDelay after setting: false
 public mut prop quickAcknowledge: Bool
 ```
 
-功能：设置和读取 `TCP_QUICKACK` 属性，连接后默认为 `false`。
+功能：设置和读取 `TCP_QUICKACK` 属性。该属性值由操作系统维护，默认值由平台决定（Linux 上新建连接通常为 `true`）；该标志并非持久，可能随内核的 quickack 模式切换而变化。
 
 这个选项类似于 `noDelay`，但仅影响 TCP ACK 和第一次响应。
 
 > **注意：**
 >
-> 不支持平台：Windows、macOS、iOS。
+> 不支持平台：Windows、macOS、iOS。在不支持的平台上读取或设置该属性会抛出 [SocketException](net_package_exceptions.md#class-socketexception)。
 
 类型：[Bool](../../core/core_package_api/core_package_intrinsics.md#bool)
 
@@ -6783,7 +6798,7 @@ public init(address: String, port: UInt16)
 
 参数：
 
-- address: [String](../../core/core_package_api/core_package_structs.md#struct-string) - 即将要连接的地址。
+- address: [String](../../core/core_package_api/core_package_structs.md#struct-string) - 即将要连接的地址。支持 IPv4 与 IPv6 地址字面量（IPv6 直接书写，如 `::1`，无需使用方括号包裹）。
 - port: [UInt16](../../core/core_package_api/core_package_intrinsics.md#uint16) - 即将要连接的端口。
 
 异常：
@@ -7186,7 +7201,8 @@ public override func read(buffer: Array<Byte>): Int64
 
 异常：
 
-- [SocketException](net_package_exceptions.md#class-socketexception) - 当 `buffer` 大小为 0 或者因系统原因读取失败时，抛出异常。
+- [IllegalArgumentException](../../core/core_package_api/core_package_exceptions.md#class-illegalargumentexception) - 当 `buffer` 大小为 0 时，抛出异常。
+- [SocketException](net_package_exceptions.md#class-socketexception) - 因系统原因读取失败时，抛出异常。
 - [SocketTimeoutException](net_package_exceptions.md#class-sockettimeoutexception) - 当读取超时时，抛出异常。
 
 示例：
@@ -7448,13 +7464,15 @@ public override func write(payload: Array<Byte>): Unit
 
 功能：写入报文。超时情况按 `writeTimeout` 决定，详见 `writeTimeout`。
 
+空 `payload` 写入为空操作（no-op），函数立即返回，不发送任何数据，也不抛出异常。
+
 参数：
 
 - payload: [Array](../../core/core_package_api/core_package_structs.md#struct-arrayt)\<[Byte](../../core/core_package_api/core_package_types.md#type-byte)> - 存储写入数据的缓冲区。
 
 异常：
 
-- [SocketException](net_package_exceptions.md#class-socketexception) - 当 `buffer` 大小为 0 或者当因系统原因写入失败时，抛出异常。
+- [SocketException](net_package_exceptions.md#class-socketexception) - 当因系统原因写入失败时，抛出异常。
 
 示例：
 
@@ -7611,7 +7629,7 @@ public class UdpSocket <: DatagramSocket {
 功能：提供 udp 报文通信。
 
 `UdpSocket` 创建实例后，需要调用 `bind()` 绑定，可在不与远端建连的前提下接受报文。`UdpSocket` 也可以通过 `connect()/disconnect()` 接口进行建连。UDP 协议要求传输报文大小不可超过 64KB 。
-`UdpSocket` 需要被显式 `close()` 。可参见 [DatagramSocket](net_package_interfaces.md#interface-datagramsocket) 获取更多信息。
+`UdpSocket` 需要被显式 `close()` 。若未显式 `close`，实例在被垃圾回收后不保证立即释放底层套接字资源，可能造成资源泄漏。可参见 [DatagramSocket](net_package_interfaces.md#interface-datagramsocket) 获取更多信息。
 
 父类型：
 
@@ -8155,7 +8173,7 @@ Is closed after close: true
 public func connect(remote: SocketAddress): Unit
 ```
 
-功能：连接特定远端地址，可通过 `disconnect` 撤销配置。
+功能：连接特定远端地址，可通过 `disconnect` 撤销配置。如果当前实例已连接，需先调用 `disconnect` 撤销连接后才能连接新的远端地址。
 
 仅接受该远端地址的报文。必须在调用 `bind` 后执行。此操作执行后，端口将开始接收 ICMP 报文，若收到异常报文后，可能导致 `send/sendTo` 执行失败。
 
@@ -8168,7 +8186,7 @@ public func connect(remote: SocketAddress): Unit
 异常：
 
 - [IllegalArgumentException](../../core/core_package_api/core_package_exceptions.md#class-illegalargumentexception) - 当远端地址不合法时，抛出异常。
-- [SocketException](net_package_exceptions.md#class-socketexception) - 当端口未绑定、连接因系统原因无法建立或者 Windows 平台下远端地址为全零地址时，抛出异常。
+- [SocketException](net_package_exceptions.md#class-socketexception) - 当端口未绑定、连接因系统原因无法建立、当前实例已连接时再次调用本接口或者 Windows 平台下远端地址为全零地址时，抛出异常。
 
 示例：
 
@@ -8566,6 +8584,7 @@ public func receive(buffer: Array<Byte>): Int64
 
 异常：
 
+- [IllegalArgumentException](../../core/core_package_api/core_package_exceptions.md#class-illegalargumentexception) - 当 `buffer` 大小为 0 时，抛出异常。
 - [SocketException](net_package_exceptions.md#class-socketexception) - 当前实例已经关闭，或接收数据失败时，抛出异常。
 - [SocketTimeoutException](net_package_exceptions.md#class-sockettimeoutexception) - 当超过指定的读取超时时间时，抛出异常。
 
@@ -8660,6 +8679,7 @@ public override func receiveFrom(buffer: Array<Byte>): (SocketAddress, Int64)
 
 异常：
 
+- [IllegalArgumentException](../../core/core_package_api/core_package_exceptions.md#class-illegalargumentexception) - 当 `buffer` 大小为 0 时，抛出异常。
 - [SocketException](net_package_exceptions.md#class-socketexception) - 当前实例已经关闭，或接收数据失败时，抛出异常。
 - [SocketTimeoutException](net_package_exceptions.md#class-sockettimeoutexception) - 当超过指定的读取超时时间时，抛出异常。
 
@@ -9112,7 +9132,7 @@ public class UnixDatagramSocket <: DatagramSocket {
 
 [UnixDatagramSocket](net_package_classes.md#class-unixdatagramsocket) 实例创建后，应当显式调用 `bind()` 接口绑定。`Unix` 数据包套接字不需要连接，不需要与远端握手多次。不过用户也可以通过 `connect/disconnect` 接口与远端建连和断连。
 不同于 UDP，UDS 没有数据包大小限制，限制来源于操作系统和接口实现。当前实现的内部发送缓冲为 65536 字节，单个数据包（一次 `send`/`sendTo` 调用）的载荷超过该限制时将抛出 `SocketException`。
-套接字资源需要用 `close` 接口显式回收。可参阅 [DatagramSocket](net_package_interfaces.md#interface-datagramsocket) 获取更多信息。
+套接字资源需要用 `close` 接口显式回收。若未显式回收，实例在被垃圾回收后不保证立即释放底层套接字资源，可能造成资源泄漏。可参阅 [DatagramSocket](net_package_interfaces.md#interface-datagramsocket) 获取更多信息。
 
 > **注意：**
 >
@@ -9600,7 +9620,7 @@ Socket is closed after close(): true
 public func connect(remote: SocketAddress): Unit
 ```
 
-功能：连接特定远端地址，可通过 `disconnect` 撤销配置。
+功能：连接特定远端地址，可通过 `disconnect` 撤销配置。如果当前实例已连接，需先调用 `disconnect` 撤销连接后才能连接新的远端地址。
 
 仅接受该远端地址的报文。默认执行 `bind`，因此不需额外调用 `bind`。此操作执行后，端口将开始接收 ICMP 报文，若收到异常报文后，可能导致 `send/sendTo` 执行失败。
 
@@ -9614,7 +9634,7 @@ public func connect(remote: SocketAddress): Unit
 
 异常：
 
-- [SocketException](net_package_exceptions.md#class-socketexception) - 当地址未绑定时，抛出异常。
+- [SocketException](net_package_exceptions.md#class-socketexception) - 当地址未绑定或当前实例已连接时，抛出异常。
 
 示例：
 
@@ -9688,7 +9708,7 @@ Server received 3 bytes: [1, 2, 3]
 public func connect(remotePath: String): Unit
 ```
 
-功能：连接特定远端地址，可通过 `disconnect` 撤销配置。
+功能：连接特定远端地址，可通过 `disconnect` 撤销配置。如果当前实例已连接，需先调用 `disconnect` 撤销连接后才能连接新的远端地址。
 
 仅接受该远端地址的报文。必须在 `bind` 后调用。此操作执行后，端口将开始接收 ICMP 报文，若收到异常报文后，可能导致 `send/sendTo` 执行失败。
 
@@ -9702,7 +9722,7 @@ public func connect(remotePath: String): Unit
 
 异常：
 
-- [SocketException](net_package_exceptions.md#class-socketexception) - 当地址未绑定时，抛出异常。
+- [SocketException](net_package_exceptions.md#class-socketexception) - 当地址未绑定或当前实例已连接时，抛出异常。
 
 示例：
 
@@ -10177,6 +10197,7 @@ public func receive(buffer: Array<Byte>): Int64
 
 异常：
 
+- [IllegalArgumentException](../../core/core_package_api/core_package_exceptions.md#class-illegalargumentexception) - 当 `buffer` 大小为 0 时，抛出异常。
 - [SocketException](net_package_exceptions.md#class-socketexception) - 当前实例已经关闭，或接收数据失败时，抛出异常。
 - [SocketTimeoutException](net_package_exceptions.md#class-sockettimeoutexception) - 当超过指定的读取超时时间时，抛出异常。
 
@@ -10283,6 +10304,7 @@ public override func receiveFrom(buffer: Array<Byte>): (SocketAddress, Int64)
 
 异常：
 
+- [IllegalArgumentException](../../core/core_package_api/core_package_exceptions.md#class-illegalargumentexception) - 当 `buffer` 大小为 0 时，抛出异常。
 - [SocketException](net_package_exceptions.md#class-socketexception) - 当前实例已经关闭，或接收数据失败时，抛出异常。
 - [SocketTimeoutException](net_package_exceptions.md#class-sockettimeoutexception) - 当超过指定的读取超时时间时，抛出异常。
 
@@ -11888,7 +11910,7 @@ public class UnixSocket <: StreamingSocket {
 
 功能：提供基于双工流的主机通讯客户端。
 
-[UnixSocket](net_package_classes.md#class-unixsocket) 实例创建后应调用 `connect()` 接口创建连接，并且在结束时显式调用 `close()` 回收资源。可参阅 [StreamingSocket](net_package_interfaces.md#interface-streamingsocket) 获取更多信息。
+[UnixSocket](net_package_classes.md#class-unixsocket) 实例创建后应调用 `connect()` 接口创建连接，并且在结束时显式调用 `close()` 回收资源。若未显式 `close`，实例在被垃圾回收后不保证立即释放底层套接字资源，可能造成资源泄漏。可参阅 [StreamingSocket](net_package_interfaces.md#interface-streamingsocket) 获取更多信息。
 
 > **注意：**
 >
@@ -11948,7 +11970,7 @@ public override mut prop readTimeout: ?Duration
 
 功能：设置和读取读操作超时时间。
 
-如果设置的时间过小将会设置为最小时钟周期值，过大时将设置为 `None`，默认值为 `None`。
+如果设置的时间过小将会设置为最小时钟周期值，过大时将设置为最大超时时间（2<sup>63</sup>-1 纳秒），默认值为 `None`。
 
 > **注意：**
 >
@@ -12771,7 +12793,8 @@ public override func read(buffer: Array<Byte>): Int64
 
 异常：
 
-- [SocketException](net_package_exceptions.md#class-socketexception) - 当 `buffer` 大小为 0 或者因系统原因读取失败时，抛出异常。
+- [IllegalArgumentException](../../core/core_package_api/core_package_exceptions.md#class-illegalargumentexception) - 当 `buffer` 大小为 0 时，抛出异常。
+- [SocketException](net_package_exceptions.md#class-socketexception) - 因系统原因读取失败时，抛出异常。
 - [SocketTimeoutException](net_package_exceptions.md#class-sockettimeoutexception) - 当读取超时时，抛出异常。
 
 示例：
@@ -13127,7 +13150,7 @@ public override func write(buffer: Array<Byte>): Unit
 
 异常：
 
-- [SocketException](net_package_exceptions.md#class-socketexception) - 当 `buffer` 大小为 0 时抛出异常，当因系统原因写入失败时，抛出异常。
+- [SocketException](net_package_exceptions.md#class-socketexception) - 当因系统原因写入失败时，抛出异常。空 `buffer` 写入为空操作（no-op），不抛出异常。
 
 示例：
 

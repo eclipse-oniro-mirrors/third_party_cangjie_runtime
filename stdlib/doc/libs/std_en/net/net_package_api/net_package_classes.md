@@ -126,6 +126,7 @@ Function: Resolves a domain name to obtain a list of [IPAddress](net_package_cla
 >
 > - This API only parses literal IP addresses or resolves DNS names. It does not provide protection against DNS rebinding and does not filter loopback, private, link-local, unspecified, or multicast addresses.
 > - When `domain` comes from an untrusted source, callers should validate the resolved addresses before opening a connection, for example by allowing only `isGlobalUnicast()` addresses, to reduce risks such as SSRF, internal network probing, or access to local services.
+> - Only IP literals in standard form are accepted (dotted decimal for IPv4, colon-separated hexadecimal for IPv6). Non-standard numeric spellings that some system resolvers accept (such as the decimal integer `"2130706433"`, octal `"0177.0.0.1"`, or hexadecimal `"0x7f000001"` and `"0x7f.0.0.1"`) are rejected and an empty array is returned; use the standard form instead (for example, `"127.0.0.1"` instead of `"0x7f000001"`).
 
 Parameters:
 
@@ -161,6 +162,7 @@ Function: Resolves a domain name to obtain a list of [IPAddress](net_package_cla
 >
 > - This API only parses literal IP addresses or resolves DNS names. It does not provide protection against DNS rebinding and does not filter loopback, private, link-local, unspecified, or multicast addresses.
 > - When `domain` comes from an untrusted source, callers should validate the resolved addresses before opening a connection, for example by allowing only `isGlobalUnicast()` addresses, to reduce risks such as SSRF, internal network probing, or access to local services.
+> - Only IP literals in standard form are accepted (dotted decimal for IPv4, colon-separated hexadecimal for IPv6). Non-standard numeric spellings that some system resolvers accept (such as the decimal integer `"2130706433"`, octal `"0177.0.0.1"`, or hexadecimal `"0x7f000001"` and `"0x7f.0.0.1"`) are rejected and an empty array is returned; use the standard form instead (for example, `"127.0.0.1"` instead of `"0x7f000001"`).
 
 Parameters:
 
@@ -1023,11 +1025,11 @@ Type: [IPv4Address](net_package_classes.md#class-ipv4address)
 public init(bits: UInt32)
 ```
 
-Function: Constructs an [IPv4Address](net_package_classes.md#class-ipv4address) address from a native-endian [UInt32](../../core/core_package_api/core_package_intrinsics.md#uint32) value.
+Function: Constructs an [IPv4Address](net_package_classes.md#class-ipv4address) address from a big-endian (network byte order) [UInt32](../../core/core_package_api/core_package_intrinsics.md#uint32) value.
 
 Parameters:
 
-- bits: [UInt32](../../core/core_package_api/core_package_intrinsics.md#uint32) - Native-endian [UInt32](../../core/core_package_api/core_package_intrinsics.md#uint32) value.
+- bits: [UInt32](../../core/core_package_api/core_package_intrinsics.md#uint32) - Big-endian (network byte order) [UInt32](../../core/core_package_api/core_package_intrinsics.md#uint32) value.
 
 ### init(Byte, Byte, Byte, Byte)
 
@@ -1453,6 +1455,8 @@ Function: [RawSocket](net_package_classes.md#class-rawsocket) provides basic soc
 
 It allows access to sockets with specific combinations of communication domain, type, and protocol. The Socket package already supports common network protocols such as TCP and UDP, hence this type is suitable for other network programming requirements.
 
+The socket must be explicitly closed via `close`. If it is not explicitly closed, the underlying socket resources are not guaranteed to be released immediately after the instance is garbage collected, which may cause resource leaks.
+
 > **Note:**
 >
 > - Currently verified functionalities of [RawSocket](net_package_classes.md#class-rawsocket) include TCP, UDP, UDS, and ICMP protocol sockets. Other types may encounter unexpected issues.
@@ -1843,7 +1847,7 @@ Function: A server-side socket for listening to TCP connections.
 
 After socket creation, properties can be configured through attributes and the `setSocketOptionXX` interface.
 To start listening, call `bind()` to bind the socket to a local port. The `accept()` interface will accept TCP connections, blocking until a connection is established. If there are already connections in the queue, it may return immediately.
-The socket must be explicitly closed via `close`.
+The socket must be explicitly closed via `close`. If it is not explicitly closed, the underlying socket resources are not guaranteed to be released immediately after the instance is garbage collected, which may cause resource leaks.
 
 Parent Types:
 
@@ -1873,6 +1877,8 @@ public mut prop bindToDevice: ?String
 ```
 
 Function: Sets and reads the bound network interface.
+
+This option is a hint to the operating system; whether it takes effect depends on platform support. Windows does not support this option: the set value is only stored and never applied to the underlying socket.
 
 Type: ?[String](../../core/core_package_api/core_package_structs.md#struct-string)
 
@@ -2208,7 +2214,7 @@ public class TcpSocket <: StreamingSocket & Equatable<TcpSocket> & Hashable {
 
 Function: A client for requesting TCP connections.
 
-After the instance is created, the `connect` function can be used to establish a connection, and `close` must be explicitly called when finished.
+After the instance is created, the `connect` function can be used to establish a connection, and `close` must be explicitly called when finished. If `close` is not explicitly called, the underlying socket resources are not guaranteed to be released immediately after the instance is garbage collected, which may cause resource leaks.
 This type inherits from [StreamingSocket](net_package_interfaces.md#interface-streamingsocket). Refer to the [StreamingSocket](net_package_interfaces.md#interface-streamingsocket) section for more information.
 
 Parent Types:
@@ -2225,6 +2231,8 @@ public mut prop bindToDevice: ?String
 
 Function: Sets and reads the bound network interface.
 
+This option is a hint to the operating system; whether it takes effect depends on platform support. Windows does not support this option: the set value is only stored and never applied to the underlying socket.
+
 Type: ?[String](../../core/core_package_api/core_package_structs.md#struct-string)
 
 ### prop keepAlive
@@ -2236,6 +2244,11 @@ public mut prop keepAlive: ?SocketKeepAliveConfig
 Function: Sets and reads the keep-alive attribute. `None` means keep-alive is disabled.
 
 If not set by the user, the system default configuration will be used. Setting this configuration may be delayed or ignored by the system, depending on system capabilities.
+
+> **Note:**
+>
+> - The getter of this property returns the configuration value previously set by the user, which does not necessarily reflect the keep-alive parameters actually in effect in the operating system.
+> - The keep-alive parameters actually in effect in the operating system can be queried via `getSocketOptionIntNative(OptionLevel.TCP, OptionName.TCP_KEEPIDLE / TCP_KEEPINTVL / TCP_KEEPCNT)`, and the support for each option varies by platform.
 
 Type: ?[SocketKeepAliveConfig](net_package_structs.md#struct-socketkeepaliveconfig)
 
@@ -2250,6 +2263,8 @@ Function: Sets and reads the `SO_LINGER` attribute. The default value is system-
 > **Note:**
 >
 > - If `SO_LINGER` is set to `Some(v)`, when the socket closes, if there are pending byte streams, we will wait for `v` duration before closing the connection. If the timeout is exceeded and the byte stream has not been sent, the connection will be abnormally terminated (closed via RST packet).
+> - If `SO_LINGER` is set to `Some(Duration.Zero)`, the connection will be aborted immediately (closed via RST packet) when the socket closes.
+> - The granularity of the linger duration is one second: positive values below one second are applied as one second.
 > - If `SO_LINGER` is set to `None`, when the socket closes, the connection will be immediately closed. If there are pending characters to send, the connection will be closed using FIN-ACK. If there are remaining characters to send, the connection will be closed using RST.
 
 Type: ?[Duration](../../core/core_package_api/core_package_structs.md#struct-duration)
@@ -2290,9 +2305,9 @@ Type: [Bool](../../core/core_package_api/core_package_intrinsics.md#bool)
 public mut prop quickAcknowledge: Bool
 ```
 
-Function: Sets and reads the `TCP_QUICKACK` attribute, defaulting to `false`.
+Function: Sets and reads the `TCP_QUICKACK` attribute. The value is maintained by the operating system, and its default is platform-dependent (typically `true` for newly created connections on Linux). The flag is not persistent and may be toggled by the kernel's quickack mode.
 
-This option is similar to `noDelay` but only affects TCP ACK and the first response. Not supported on Windows and macOS systems.
+This option is similar to `noDelay` but only affects TCP ACK and the first response. Not supported on Windows and macOS systems. Reading or setting this property on unsupported platforms throws [SocketException](net_package_exceptions.md#class-socketexception).
 
 Type: [Bool](../../core/core_package_api/core_package_intrinsics.md#bool)
 
@@ -2417,7 +2432,7 @@ Function: Creates an unconnected socket.
 
 Parameters:
 
-- address: [String](../../core/core_package_api/core_package_structs.md#struct-string) - The address to which the socket will connect.
+- address: [String](../../core/core_package_api/core_package_structs.md#struct-string) - The address to which the socket will connect. Supports IPv4 and IPv6 address literals (write IPv6 addresses directly, such as `::1`, without enclosing them in square brackets).
 - port: [UInt16](../../core/core_package_api/core_package_intrinsics.md#uint16) - The port to which the socket will connect.
 
 Exceptions:
@@ -2570,7 +2585,8 @@ Returns:
 
 Exceptions:
 
-- [SocketException](net_package_exceptions.md#class-socketexception) - Thrown when the `buffer` size is 0 or the read operation fails due to system reasons.
+- [IllegalArgumentException](../../core/core_package_api/core_package_exceptions.md#class-illegalargumentexception) - Thrown when the `buffer` size is 0.
+- [SocketException](net_package_exceptions.md#class-socketexception) - Thrown when the read operation fails due to system reasons.
 
 ### func setSocketOption(Int32, Int32, CPointer\<Unit>, UIntNative)
 
@@ -2660,6 +2676,8 @@ public override func write(payload: Array<Byte>): Unit
 
 Function: Writes a message. Timeout behavior is determined by `writeTimeout`. See `writeTimeout` for details.
 
+A zero-length `payload` is a no-op: the function returns immediately without transmitting anything and does not throw.
+
 Parameters:
 
 - payload: [Array](../../core/core_package_api/core_package_structs.md#struct-arrayt)\<[Byte](../../core/core_package_api/core_package_types.md#type-byte)> - The buffer containing the data to write.
@@ -2680,7 +2698,7 @@ public class UdpSocket <: DatagramSocket {
 Function: Provides UDP datagram communication.
 
 After creating an instance of `UdpSocket`, the `bind()` method must be called to bind the socket, allowing it to receive datagrams without establishing a connection to a remote endpoint. `UdpSocket` can also establish connections via the `connect()/disconnect()` interfaces. The UDP protocol requires that transmitted datagrams do not exceed 64KB in size.
-`UdpSocket` must be explicitly closed using `close()`. For more information, refer to [DatagramSocket](net_package_interfaces.md#interface-datagramsocket).
+`UdpSocket` must be explicitly closed using `close()`. If it is not explicitly closed, the underlying socket resources are not guaranteed to be released immediately after the instance is garbage collected, which may cause resource leaks. For more information, refer to [DatagramSocket](net_package_interfaces.md#interface-datagramsocket).
 
 Parent Type:
 
@@ -2855,7 +2873,7 @@ Function: Closes the socket. All operations except `close/isClosed` are no longe
 public func connect(remote: SocketAddress): Unit
 ```
 
-Function: Connects to a specific remote address. The configuration can be undone via `disconnect`.
+Function: Connects to a specific remote address. The configuration can be undone via `disconnect`. If the current instance is already connected, call `disconnect` to undo the current connection before connecting to a new remote address.
 
 Only datagrams from this remote address will be accepted. Must be called after `bind`. After this operation, the port will start receiving ICMP messages. If an abnormal message is received, `send/sendTo` may fail.
 
@@ -2868,7 +2886,7 @@ Parameters:
 Exceptions:
 
 - [IllegalArgumentException](../../core/core_package_api/core_package_exceptions.md#class-illegalargumentexception) - Thrown when the remote address is invalid.
-- [SocketException](net_package_exceptions.md#class-socketexception) - Thrown when the port is unbound, the connection cannot be established due to system reasons, or the remote address is a zero address on Windows.
+- [SocketException](net_package_exceptions.md#class-socketexception) - Thrown when the port is unbound, the connection cannot be established due to system reasons, this method is called again while the current instance is already connected, or the remote address is a zero address on Windows.
 
 ### func disconnect()
 
@@ -3127,7 +3145,7 @@ Function: Provides host communication capabilities based on datagrams.
 
 After a [UnixDatagramSocket](net_package_classes.md#class-unixdatagramsocket) instance is created, the `bind()` interface should be explicitly called for binding. `Unix` datagram sockets do not require connection or multiple handshakes with remote endpoints. However, users can also establish and terminate connections with remote endpoints using the `connect/disconnect` interface.
 Unlike UDP, UDS has no packet size limitation, with restrictions coming from the operating system and interface implementation. Under the current implementation, the internal send buffer holds 65536 bytes; the payload of a single datagram (one `send`/`sendTo` invocation) exceeding this limit is rejected with a `SocketException`.
-Socket resources need to be explicitly released using the `close` interface. Refer to [DatagramSocket](net_package_interfaces.md#interface-datagramsocket) for more information.
+Socket resources need to be explicitly released using the `close` interface. If they are not explicitly released, the underlying socket resources are not guaranteed to be released immediately after the instance is garbage collected, which may cause resource leaks. Refer to [DatagramSocket](net_package_interfaces.md#interface-datagramsocket) for more information.
 
 > **Note:**
 >
@@ -3292,7 +3310,7 @@ Function: Closes the socket. All operations except `close/isClosed` are no longe
 public func connect(remote: SocketAddress): Unit
 ```
 
-Function: Connects to a specific remote address, which can be undone using `disconnect`.
+Function: Connects to a specific remote address, which can be undone using `disconnect`. If the current instance is already connected, call `disconnect` to undo the current connection before connecting to a new remote address.
 
 Only accepts packets from this remote address. By default, `bind` is executed, so no additional `bind` call is needed. After this operation, the port will start receiving ICMP packets. If an abnormal packet is received, `send/sendTo` may fail.
 
@@ -3302,7 +3320,7 @@ Parameters:
 
 Exceptions:
 
-- [SocketException](net_package_exceptions.md#class-socketexception) - Thrown when the address is not bound.
+- [SocketException](net_package_exceptions.md#class-socketexception) - Thrown when the address is not bound or the current instance is already connected.
 
 ### func connect(String)
 
@@ -3310,7 +3328,7 @@ Exceptions:
 public func connect(remotePath: String): Unit
 ```
 
-Function: Connects to a specific remote address, which can be undone using `disconnect`.
+Function: Connects to a specific remote address, which can be undone using `disconnect`. If the current instance is already connected, call `disconnect` to undo the current connection before connecting to a new remote address.
 
 Only accepts packets from this remote address. Must be called after `bind`. After this operation, the port will start receiving ICMP packets. If an abnormal packet is received, `send/sendTo` may fail.
 
@@ -3320,7 +3338,7 @@ Parameters:
 
 Exceptions:
 
-- [SocketException](net_package_exceptions.md#class-socketexception) - Thrown when the address is not bound.
+- [SocketException](net_package_exceptions.md#class-socketexception) - Thrown when the address is not bound or the current instance is already connected.
 
 ### func disconnect()
 
@@ -3891,7 +3909,7 @@ public class UnixSocket <: StreamingSocket {
 
 Function: Provides duplex stream-based host communication client-side.
 
-After creating a [UnixSocket](net_package_classes.md#class-unixsocket) instance, the `connect()` interface should be called to establish a connection, and `close()` should be explicitly called to release resources when finished. Refer to [StreamingSocket](net_package_interfaces.md#interface-streamingsocket) for more information.
+After creating a [UnixSocket](net_package_classes.md#class-unixsocket) instance, the `connect()` interface should be called to establish a connection, and `close()` should be explicitly called to release resources when finished. If it is not explicitly closed, the underlying socket resources are not guaranteed to be released immediately after the instance is garbage collected, which may cause resource leaks. Refer to [StreamingSocket](net_package_interfaces.md#interface-streamingsocket) for more information.
 
 > **Note:**
 >
@@ -3923,7 +3941,7 @@ public override mut prop readTimeout: ?Duration
 
 Function: Sets and reads the read operation timeout duration.
 
-If the set time is too small, it will be set to the minimum clock cycle value; if too large, it will be set to `None`. Default value is `None`.
+If the set time is too small, it will be set to the minimum clock cycle value; if too large, it will be set to the maximum timeout duration (2<sup>63</sup>-1 nanoseconds). Default value is `None`.
 
 Type: ?[Duration](../../core/core_package_api/core_package_structs.md#struct-duration)
 

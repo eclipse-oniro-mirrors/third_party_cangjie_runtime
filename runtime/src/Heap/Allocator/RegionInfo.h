@@ -220,6 +220,7 @@ public:
         return nullptr;
     }
 
+#if MRT_ENABLE_GENERATIONAL_GC
     AgeBitmap* GetAgeBitmap()
     {
         AgeBitmap* bitmap = __atomic_load_n(&metadata.ageBitmap, std::memory_order_acquire);
@@ -277,6 +278,8 @@ public:
         size_t offset = GetAddressOffset(reinterpret_cast<MAddress>(obj));
         GetOrAllocAgeBitmap()->SetAge(offset, age);
     }
+
+#endif
 
     RegionBitmap* GetResurrectBitmap()
     {
@@ -363,6 +366,7 @@ public:
         SetResurrectedRegionFlag(0);
     }
 
+#if MRT_ENABLE_GENERATIONAL_GC
     // ---- Per-old-region remembered-set card table ----
     // Each old region owns a bitmap (1 bit per pointer-sized slot) used by RememberSet
     // to record which slots may hold old-to-young references.
@@ -459,6 +463,8 @@ public:
             delete[] table;
         }
     }
+
+#endif
 
     bool MarkObject(const BaseObject* obj)
     {
@@ -846,12 +852,14 @@ public:
         return reinterpret_cast<BaseObject*>(toAddr);
     }
 
+#if MRT_ENABLE_GENERATIONAL_GC
     void SetForwardingTable(ObjectForwardingTable* table)
     {
         metadata.routeInfo.SetForwardingTable(table);
     }
 
     ObjectForwardingTable* GetForwardingTable() const { return metadata.routeInfo.GetForwardingTable(); }
+#endif
 
     void SetFreeSlotList(RegionFreeSlotList* list) { metadata.routeInfo.SetFreeSlotList(list); }
 
@@ -962,9 +970,11 @@ public:
         for (size_t i = 0; i < nUnit; i++) {
             array[i].SetInGhostRegion(0);
         }
+#if MRT_ENABLE_GENERATIONAL_GC
         if (metadata.routeInfo.kind == RouteInfo::RouteKind::FORWARDING_TABLE) {
             delete metadata.routeInfo.forwardingTable;
         }
+#endif
         metadata.routeInfo.SetRouteInfo(0);
     }
 
@@ -1098,6 +1108,7 @@ public:
         }
     }
 
+#if MRT_ENABLE_GENERATIONAL_GC
     // Generational PostTrace weak reads require mark checks outside retained allocation regions.
     bool IsGgcCollectionRegion() const
     {
@@ -1113,6 +1124,7 @@ public:
                 return true;
         }
     }
+#endif
     UnitRole GetUnitRole() const { return static_cast<UnitRole>(metadata.unitRole); }
 
     size_t GetUnitIdx() const { return RegionInfo::UnitInfo::GetUnitIdx(reinterpret_cast<const UnitInfo*>(this)); }
@@ -1331,10 +1343,12 @@ private:
             state != HALF_PROMOTED) {
             return nullptr;
         }
+#if MRT_ENABLE_GENERATIONAL_GC
         if (metadata.routeInfo.kind == RouteInfo::RouteKind::FORWARDING_TABLE) {
             auto* table = metadata.routeInfo.GetForwardingTable();
             return table == nullptr ? nullptr : table->GetRoute(fromObj);
         }
+#endif
         return FindRecordedCopyRouteForVerify(address - start);
     }
 
@@ -1449,6 +1463,7 @@ private:
         RouteState routeState; // todo: put in RouteInfo
         RwLock rwLock;
 
+        // Reserved in non-generational builds to preserve UnitMetadata layout.
         // Per-old-region remembered-set slot bitmap (1 bit per pointer-sized slot).
         uint8_t* rsetCardTable = nullptr;
         AgeBitmap* ageBitmap = nullptr;
@@ -1584,6 +1599,7 @@ private:
     {
         ClearFreeSlotList();
 
+#if MRT_ENABLE_GENERATIONAL_GC
         AgeBitmap* ageBitmap = __atomic_exchange_n(&metadata.ageBitmap, nullptr, std::memory_order_acq_rel);
         if (ageBitmap != nullptr && reinterpret_cast<uintptr_t>(ageBitmap) != LiveInfo::TEMPORARY_PTR) {
             std::free(ageBitmap);
@@ -1592,6 +1608,7 @@ private:
         // Reset (free) the remembered-set card table atomically. RememberSet entries
         // still referencing this region will be skipped lazily via IsRSetSlotMarked==false.
         ResetRSetCardTable();
+#endif
 
         metadata.allocPtr = GetRegionStart();
         metadata.regionEnd = metadata.allocPtr + nUnit * RegionInfo::UNIT_SIZE;

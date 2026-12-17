@@ -14,6 +14,10 @@ Function: The Cangjie array type, used to represent an ordered sequence of eleme
 
 T represents the element type of the array, which can be any type.
 
+> **Note:**
+>
+> When an `Array` is assigned or passed as a function parameter, the copies share the same underlying data; modifications to elements in any copy are visible to all other copies. The array obtained via a range subscript (e.g., `arr[1..3]`) also shares the underlying data with the original array. To obtain a fully independent copy, call `clone()` explicitly to perform a deep copy.
+
 ### prop first
 
 ```cangjie
@@ -5668,6 +5672,8 @@ public struct DefaultHasher <: Hasher {
 Function: This struct provides a default hash algorithm implementation.
 
 It can use a series of write functions to input instances of different data types and compute their combined hash value.
+
+`DefaultHasher` uses fixed algorithm parameters and a default initial value of 0, and does not introduce a process-level random seed; the same sequence of writes and initial value produces the same hash value. It is intended for general-purpose hashing and provides no protection against adversarial collisions or cryptographic security. If the data to be hashed may be externally controlled, do not treat the hash value as a security boundary; evaluate the `Hashable.hashCode` distribution of the actual key type and, when necessary, apply a randomized or keyed transformation to the keys, or use an approach that does not rely on hash-collision chains.
 
 Parent Types:
 
@@ -13879,7 +13885,7 @@ Returns:
 
 Exceptions:
 
-- [IllegalArgumentException](core_package_exceptions.md#class-illegalargumentexception) - Thrown when attempting to construct a string exceeding the maximum length of [UInt32](./core_package_intrinsics.md#uint32).
+- [IllegalArgumentException](core_package_exceptions.md#class-illegalargumentexception) - Thrown if count is negative, or when attempting to construct a string exceeding the maximum length of [UInt32](./core_package_intrinsics.md#uint32).
 
 Example:
 

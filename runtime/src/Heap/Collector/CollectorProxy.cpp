@@ -12,6 +12,7 @@
 namespace MapleRuntime {
 void CollectorProxy::Init()
 {
+#if MRT_ENABLE_GENERATIONAL_GC
     if (Heap::GetGCMode() == GCMode::GENERATIONAL) {
         youngCollector.Init();
     } else {
@@ -22,19 +23,30 @@ void CollectorProxy::Init()
         currentCollector = Heap::GetGCMode() == GCMode::GENERATIONAL ?
             static_cast<TracingCollector*>(&youngCollector) : static_cast<TracingCollector*>(&wCollector);
     }
+#else
+    wCollector.Init();
+    if (currentCollector == nullptr) {
+        currentCollector = &wCollector;
+    }
+#endif
 }
 
 void CollectorProxy::Fini()
 {
+#if MRT_ENABLE_GENERATIONAL_GC
     if (Heap::GetGCMode() == GCMode::GENERATIONAL) {
         youngCollector.Fini();
     } else {
         wCollector.Fini();
     }
+#else
+    wCollector.Fini();
+#endif
 }
 
 void CollectorProxy::RunGarbageCollection(uint64_t gcIndex, GCReason reason)
 {
+#if MRT_ENABLE_GENERATIONAL_GC
     if (Heap::GetGCMode() != GCMode::GENERATIONAL) {
         currentCollector = &wCollector;
     } else {
@@ -58,6 +70,9 @@ void CollectorProxy::RunGarbageCollection(uint64_t gcIndex, GCReason reason)
                 break;
         }
     }
+#else
+    currentCollector = &wCollector;
+#endif
     currentCollector->SetGcStarted(true);
     currentCollector->RunGarbageCollection(gcIndex, reason);
 }
