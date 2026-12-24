@@ -1121,6 +1121,7 @@ int CJThreadParkInForeignThread(CJThread* cjthread, ParkCallbackFunc func, void 
     atomic_store_explicit(&cjthread->state, CJTHREAD_PENDING, std::memory_order_relaxed);
     int error = func(arg, (CJThreadHandle)cjthread);
     if (error != 0) {
+        HILOG_ERROR(error, "CJThreadParkInForeignThread callback failed, error %d", error);
         return cjthread->result;
     }
 
@@ -1534,6 +1535,13 @@ int CJThreadAddBatch(CJThreadHandle *list, unsigned int num)
         return 0;
     }
     schedule = ((struct CJThread **)list)[0]->schedule;
+    // A foreign-thread CJThread parks on its owner OS thread. Its processor->cjthreadNext
+    // entry remains for scheduler lifecycle management, so Netpoll must wake the owner
+    // directly rather than publishing that intrusive node to a run queue a second time.
+    if (schedule->scheduleType == SCHEDULE_FOREIGN_THREAD) {
+        ProcessorWake(schedule, nullptr);
+        return 0;
+    }
     cjthread = CJThreadGet();
     if (cjthread == nullptr) {
         // The current context is not a cjthread. All are put into the global queue.
@@ -1609,6 +1617,15 @@ int CJThreadGetState(void* cjthreadPtr)
         return -1;
     }
     return cjthread->state.load();
+}
+
+void CJThreadSetState(void* cjthreadPtr, int state)
+{
+    struct CJThread *cjthread = reinterpret_cast<struct CJThread *>(cjthreadPtr);
+    if (cjthread == nullptr || state < CJTHREAD_IDLE || state > CJTHREAD_SYSCALL) {
+        return;
+    }
+    cjthread->state.store(static_cast<CJThreadState>(state), std::memory_order_relaxed);
 }
 
 unsigned long long int CJThreadGetId(CJThreadHandle handle)

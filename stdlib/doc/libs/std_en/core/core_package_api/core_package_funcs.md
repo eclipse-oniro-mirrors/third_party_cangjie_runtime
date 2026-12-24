@@ -313,7 +313,8 @@ Function: Executes a closure in an exclusive scope, ensuring that the closure ru
 
 > **Note:**
 >
-> This function is not available on Windows, macOS, OpenHarmony.
+> - This function is not available on Windows, macOS, or OpenHarmony.
+> - The Cangjie runtime does not guarantee that it can grow the OS thread stack used by `fn`. If the stack is exhausted, the process may crash without throwing a catchable [StackOverflowError](core_package_exceptions.md#class-stackoverflowerror). Avoid deep recursion and large stack allocations in `fn`.
 
 Parameters:
 
@@ -417,7 +418,7 @@ Function: Returns the maximum value among a set of data based on the implementat
 
 > **Note:**
 >
-> Floating-point comparisons will also follow the results of [Comparable](./core_package_interfaces.md#interface-comparablet). If there is a `NaN` (Not a Number) in the floating-point values, the result will be incorrect. In such cases, it is recommended to use the `static func max` method of [Float16](./core_package_intrinsics.md#float16), [Float32](./core_package_intrinsics.md#float32), or [Float64](./core_package_intrinsics.md#float64).
+> Floating-point comparisons will also follow the results of [Comparable](./core_package_interfaces.md#interface-comparablet). If there is a `NaN` (Not a Number) in the floating-point values, the result will be incorrect. Moreover, since `NaN` does not participate in magnitude comparison (all comparison results are false), the latter argument is selected as the initial candidate: when `others` is empty, this candidate is returned directly; when `others` is not empty, the candidate continues to be compared with the elements in `others` and may be updated. The result depends on the argument order. In such cases, it is recommended to use the `static func max` method of [Float16](./core_package_intrinsics.md#float16), [Float32](./core_package_intrinsics.md#float32), or [Float64](./core_package_intrinsics.md#float64).
 
 Parameters:
 
@@ -484,7 +485,7 @@ Function: Returns the minimum value among a set of data based on the implementat
 
 > **Note:**
 >
-> Floating-point comparisons will also follow the results of [Comparable](./core_package_interfaces.md#interface-comparablet). If there is a `NaN` (Not a Number) in the floating-point values, the result will be incorrect. In such cases, it is recommended to use the `static func min` method of [Float16](./core_package_intrinsics.md#float16), [Float32](./core_package_intrinsics.md#float32), or [Float64](./core_package_intrinsics.md#float64).
+> Floating-point comparisons will also follow the results of [Comparable](./core_package_interfaces.md#interface-comparablet). If there is a `NaN` (Not a Number) in the floating-point values, the result will be incorrect. Moreover, since `NaN` does not participate in magnitude comparison (all comparison results are false), the latter argument is selected as the initial candidate: when `others` is empty, this candidate is returned directly; when `others` is not empty, the candidate continues to be compared with the elements in `others` and may be updated. The result depends on the argument order. In such cases, it is recommended to use the `static func min` method of [Float16](./core_package_intrinsics.md#float16), [Float32](./core_package_intrinsics.md#float32), or [Float64](./core_package_intrinsics.md#float64).
 
 Parameters:
 
@@ -1400,6 +1401,10 @@ public func println(str: String): Unit
 
 Function: Outputs a specified string to the console, followed by a newline.
 
+> **Note:**
+>
+> This function writes to the standard output stream shared by multiple threads. When called concurrently (e.g., output from multiple threads at the same time), atomicity of a single record is not guaranteed, and records written by different callers may interleave. If complete records are required, the caller should apply its own locking.
+
 Parameters:
 
 - str: [String](core_package_structs.md#struct-string) - The string to be output.
@@ -1594,6 +1599,10 @@ public func println<T>(arg: T): Unit where T <: ToString
 ```
 
 Function: Outputs the string representation of an instance of type `T` to the console, followed by a newline.
+
+> **Note:**
+>
+> This function writes to the standard output stream shared by multiple threads. When called concurrently (e.g., output from multiple threads at the same time), atomicity of a single record is not guaranteed, and records written by different callers may interleave. If complete records are required, the caller should apply its own locking.
 
 Parameters:
 

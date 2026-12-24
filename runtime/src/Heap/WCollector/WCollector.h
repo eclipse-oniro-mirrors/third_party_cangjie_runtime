@@ -9,7 +9,9 @@
 
 #ifndef MRT_WCOLLECTOR_H
 #define MRT_WCOLLECTOR_H
+#include <atomic>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "Allocator/RegionSpace.h"
 #include "Collector/CopyCollector.h"
@@ -103,6 +105,14 @@ public:
     }
 
     void ResolveCycleRef() override;
+
+    bool IsFinalizerEnqueued(const BaseObject* obj) const override
+    {
+        if (!hasEnqueuedFinalizers.load(std::memory_order_acquire)) {
+            return false;
+        }
+        return enqueuedFinalizers.find(obj) != enqueuedFinalizers.end();
+    }
 
     // BaseObject* ForwardFixRefField(RefField<>& field) const;
     BaseObject* ForwardUpdateRawRef(ObjectRef& ref);
@@ -215,6 +225,11 @@ protected:
     // gc index 0 or 1 is used to distinguish previous gc and current gc.
     static uint16_t currentTagID;
     RegionForwardTable fwdTable;
+    // Written before POST_TRACE and read-only while post-trace barriers run.
+    // The flag avoids a hash lookup for the common cycle with no enqueued
+    // finalizers and avoids taking FinalizerProcessor::listLock on weak reads.
+    std::unordered_set<const BaseObject*> enqueuedFinalizers;
+    std::atomic<bool> hasEnqueuedFinalizers { false };
 
 private:
     template<bool forward>

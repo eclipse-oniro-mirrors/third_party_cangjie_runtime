@@ -26,6 +26,13 @@ func read(buffer: Array<Byte>): Int64
 
 - [Int64](../../core/core_package_api/core_package_intrinsics.md#int64) - 读取的数据的字节数。
 
+> **注意：**
+>
+> - 返回 0 表示流已结束（EOF）；实现方不得在数据未结束时返回 0。
+> - 返回值应为非负值：返回负数属于实现违约，各消费方的处理方式不作保证。
+> - 按字节读取的方法（如各实现类的 readByte）以 None 表示流结束，数值 0 是合法的数据字节。
+> - 该契约与 Java 不同：Java 的 InputStream.read 以 -1 表示流结束，0 仅在 len 为 0 时出现；仓颉以 0 表示流结束。
+
 <!--Del_sink-->
 ### func read(Array\<Byte>)
 
@@ -194,6 +201,10 @@ public interface Seekable {
 ```
 
 功能：移动光标接口。
+
+> **注意：**
+>
+> 接口默认提供的 `remainLength` 与 `length` 属性通过 `seek(End(0))` 与 `seek(Begin(原位置))` 的往返计算得到，要求具体类型的 `seek` 实现没有副作用；若具体类型的 `seek` 存在副作用（例如读取时清空内部缓冲的装饰流），应覆写这两个属性。
 
 ### prop length
 

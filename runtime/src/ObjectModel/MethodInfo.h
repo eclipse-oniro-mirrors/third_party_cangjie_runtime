@@ -34,7 +34,7 @@ public:
 private:
     DataRefOffset64<char> name;
     U32 idx;
-    // The member does not exist in the IR, use the alignment bits to mark para is generic, likes "T"
+    // Not present in IR; use padding to remember the boxed generic ABI after type resolution, e.g. "T".
     U32 isGeneric;
     TypeInfo* type;
     Uptr annotationMethod;
@@ -59,16 +59,25 @@ struct CJArray {
     U64 length;
 };
 
+inline bool IsValidArrayView(const CJArray* view, const CJRawArray* rawArray)
+{
+    // Subtract after checking start to avoid overflow.
+    return rawArray != nullptr && view->start <= rawArray->len && view->length <= rawArray->len - view->start;
+}
+
 class ScopedAllocBuffer {
 public:
     ScopedAllocBuffer() {}
     ~ScopedAllocBuffer();
     std::vector<void*>& GetArgBuffers() { return argBuffers; }
-    void AddNativeFrameRoot(BaseObject* obj);
+    ObjectRef* AddNativeFrameRoot(BaseObject* obj);
+    void AddNativeFrameRootAndPin(BaseObject* obj);
+    void AddNativeValueRootsAndPin(TypeInfo* typeInfo, void* value);
 private:
     std::vector<void*> argBuffers;
     Mutator* mutator = nullptr;
     std::vector<ObjectRef*> nativeFrameRoots;
+    std::vector<BaseObject*> pinnedObjects;
 };
 
 class ATTR_PACKED(4) MethodInfo {

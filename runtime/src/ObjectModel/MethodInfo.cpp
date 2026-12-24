@@ -13,21 +13,30 @@
 #include "Heap/Heap.h"
 #include "ObjectManager.inline.h"
 #include "ExceptionManager.inline.h"
+#include "ObjectModel/FieldInfo.h"
 #include "Mutator/Mutator.h"
 
 namespace MapleRuntime {
-static bool IsValidArrayView(const CJArray* view, const CJRawArray* rawArray)
+static bool IsKnownLayoutStruct(TypeInfo* type)
 {
-    // Subtract after checking start so a forged start + length cannot wrap around.
-    return rawArray != nullptr && view->start <= rawArray->len && view->length <= rawArray->len - view->start;
+    // Version 0 does not describe whether a generic struct has a fixed layout.
+    return type->IsStruct() && type->GetReflectionVersion() != 0 && !type->IsUnknownSize();
 }
 
 ScopedAllocBuffer::~ScopedAllocBuffer()
 {
     if (mutator != nullptr) {
-        for (ObjectRef* nativeFrameRoot : nativeFrameRoots) {
-            mutator->RemoveNativeFrameRoot(nativeFrameRoot);
+        // Remove roots in reverse registration order. Native frame roots are
+        // appended to the Mutator list, so this normally lets Mutator remove
+        // each root with pop_back() instead of searching the list.
+        for (auto root = nativeFrameRoots.rbegin(); root != nativeFrameRoots.rend(); ++root) {
+            mutator->RemoveNativeFrameRoot(*root);
         }
+    }
+    // Every AddRawPointerObject call has one matching removal. Keep duplicates:
+    // the collector counts pins per registration, so each increment needs a decrement.
+    for (BaseObject* obj : pinnedObjects) {
+        Heap::GetHeap().GetCollector().RemoveRawPointerObject(obj);
     }
     AllocBuffer* buffer = AllocBuffer::GetAllocBuffer();
     if (buffer != nullptr) {
@@ -42,15 +51,45 @@ ScopedAllocBuffer::~ScopedAllocBuffer()
     argBuffers.clear();
 }
 
-void ScopedAllocBuffer::AddNativeFrameRoot(BaseObject* obj)
+ObjectRef* ScopedAllocBuffer::AddNativeFrameRoot(BaseObject* obj)
 {
     if (mutator == nullptr) {
         mutator = ThreadLocal::GetMutator();
     }
     CHECK_DETAIL(mutator != nullptr, "reflected invocation has no mutator");
-    nativeFrameRoots.emplace_back(mutator->AddNativeFrameRoot(obj));
+    ObjectRef* root = mutator->AddNativeFrameRoot(obj);
+    nativeFrameRoots.emplace_back(root);
+    return root;
 }
 
+void ScopedAllocBuffer::AddNativeFrameRootAndPin(BaseObject* obj)
+{
+    if (obj == nullptr) {
+        return;
+    }
+    // Do not coalesce repeated references: each pin registration is paired with
+    // one root and one RemoveRawPointerObject call in the destructor.
+    pinnedObjects.emplace_back(obj);
+    Heap::GetHeap().GetCollector().AddRawPointerObject(obj);
+    AddNativeFrameRoot(obj);
+}
+
+void ScopedAllocBuffer::AddNativeValueRootsAndPin(TypeInfo* typeInfo, void* value)
+{
+    if (typeInfo == nullptr || value == nullptr || !typeInfo->HasRefField()) {
+        return;
+    }
+    typeInfo->GetGCTib().ForEachBitmapWord(reinterpret_cast<MAddress>(value), [this](RefField<>& field) {
+        BaseObject* obj = field.GetTargetObject();
+        // Some reference-bearing value types can contain references to static
+        // or otherwise non-managed storage. Such addresses are already stable
+        // and cannot be passed to AddRawPointerObject, which expects a heap
+        // address with region metadata.
+        if (obj != nullptr && Heap::IsHeapAddress(obj)) {
+            AddNativeFrameRootAndPin(obj);
+        }
+    });
+}
 void* ParameterInfo::GetAnnotations(TypeInfo* arrayTi)
 {
     ScopedAllocBuffer scopedAllocBuffer;
@@ -177,7 +216,11 @@ ParameterInfoRef MethodInfo::GetActualParameterInfo(U32 index, bool isFromTypeTe
     GenericTypeInfo* genericTi = reinterpret_cast<GenericTypeInfo*>(actualParameterType);
     TypeInfo* ti = GetActualTypeFromGenericType(genericTi, nullptr);
     if (ti != nullptr) {
-        pi->SetGeneric();
+        // A bare type parameter still uses the boxed ABI, even when instantiated
+        // with a fixed-layout struct. Composite fixed-layout structs use payloads.
+        if (genericTi->IsGeneric() || !IsKnownLayoutStruct(ti)) {
+            pi->SetGeneric();
+        }
         pi->SetType(ti);
     }
     return pi;
@@ -209,7 +252,7 @@ bool MethodInfo::CheckGenericConstraint(GenericTypeInfo* genericTi, TypeInfo* ti
             genericConstraintTi =
                 GetActualTypeFromGenericType(reinterpret_cast<GenericTypeInfo*>(genericConstraintTi), genericArgsArray);
         }
-        if (genericConstraintTi == nullptr || !ti->IsSubType(genericConstraintTi)) {
+        if (ti == nullptr || !ti->IsGenericConstraintSatisfied(genericConstraintTi)) {
             return false;
         }
     }
@@ -223,6 +266,10 @@ bool MethodInfo::CheckMethodActualArgs(void* genericArgsArray, void* actualArgsA
     for (U16 genericIdx = 0; genericIdx < genericArgCnt; ++genericIdx) {
         GenericTypeInfo* genericTi = GetGenericParameterInfo(genericIdx);
         TypeInfo* ti = GetActualTypeFromGenericType(genericTi, genericArgsArray);
+        // Compiled methods require concrete types, not unbound generic metadata.
+        if (ti == nullptr || ti->IsGeneric()) {
+            return false;
+        }
         if (genericTi->GetGenericConstraintNum() > 0 && !CheckGenericConstraint(genericTi, ti, genericArgsArray)) {
             return false;
         }
@@ -409,10 +456,36 @@ void MethodInfo::AddCJArg(ArgValue *argValues, TypeInfo *argType, ObjRef argObj,
             } else if (argType->IsOptionLikeRefEnum()) {
                 // When option-like-ref is used as a function parameter,
                 // the actual argument passed is the object pointed to by the ref.
-                ObjRef innerRef = argObj->LoadRef(offset);
+                ObjRef innerRef = static_cast<ObjRef>(
+                    Heap::GetBarrier().ReadReference(argObj, argObj->GetRefField(offset)));
                 argValues->AddReference(innerRef);
             } else {
-                argValues->AddInt64(reinterpret_cast<Uptr>(reinterpret_cast<Uptr>(argObj) + TYPEINFO_PTR_SIZE));
+                MSize typeSize = argType->GetInstanceSize();
+                // Enum constructor objects are allocated using the selected
+                // constructor's payload size, while their object header points
+                // at the parent enum TypeInfo, whose size is the largest case.
+                // Copy only the active constructor layout into a zeroed ABI
+                // snapshot large enough for both layouts.
+                EnumInfo* enumInfo = argType->GetEnumInfo();
+                if (enumInfo == nullptr && argType->IsEnumCtor()) {
+                    enumInfo = argType->GetSuperTypeInfo()->GetEnumInfo();
+                }
+                CHECK_DETAIL(enumInfo != nullptr, "MethodInfo::AddCJArg enum info is null");
+                I32 tag = FieldInitializer::GetEnumTag(argObj, argType);
+                CHECK_DETAIL(tag >= 0 && static_cast<U32>(tag) < enumInfo->GetNumOfEnumCtor(),
+                             "MethodInfo::AddCJArg enum tag is invalid");
+                TypeInfo* ctorType = enumInfo->GetCtorTypeInfo(static_cast<U32>(tag));
+                MSize payloadSize = ctorType->GetInstanceSize();
+                MSize snapshotSize = payloadSize > typeSize ? payloadSize : typeSize;
+                void* dst = MemoryAlloc(1, snapshotSize);
+                allocBuffer.GetArgBuffers().push_back(dst);
+                Heap::GetBarrier().ReadStruct(
+                    reinterpret_cast<MAddress>(dst),
+                    argObj,
+                    reinterpret_cast<MAddress>(reinterpret_cast<Uptr>(argObj) + TYPEINFO_PTR_SIZE),
+                    payloadSize);
+                allocBuffer.AddNativeValueRootsAndPin(ctorType, dst);
+                argValues->AddInt64(reinterpret_cast<Uptr>(dst));
             }
             break;
         }
@@ -426,26 +499,14 @@ void MethodInfo::AddCJArg(ArgValue *argValues, TypeInfo *argType, ObjRef argObj,
             }
             void* dst = nullptr;
             if (argType->HasRefField()) {
-                MSize objSize = MRT_ALIGN(typeSize + TYPEINFO_PTR_SIZE, TYPEINFO_PTR_SIZE);
-                ObjRef structArgObj = ObjectManager::NewObject(argType, objSize, AllocType::RAW_POINTER_OBJECT);
-                if (structArgObj == nullptr) {
-                    ExceptionManager::CheckAndThrowPendingException("failed to allocate reflected struct argument");
-                }
-                dst = reinterpret_cast<void*>(reinterpret_cast<Uptr>(structArgObj) + TYPEINFO_PTR_SIZE);
-                void* snapshot = MemoryAlloc(1, typeSize);
+                dst = MemoryAlloc(1, typeSize);
+                allocBuffer.GetArgBuffers().push_back(dst);
                 Heap::GetBarrier().ReadStruct(
-                    reinterpret_cast<MAddress>(snapshot),
+                    reinterpret_cast<MAddress>(dst),
                     argObj,
                     reinterpret_cast<MAddress>(reinterpret_cast<Uptr>(argObj) + TYPEINFO_PTR_SIZE),
                     typeSize);
-                Heap::GetBarrier().WriteStruct(
-                    structArgObj,
-                    reinterpret_cast<MAddress>(dst),
-                    typeSize,
-                    reinterpret_cast<MAddress>(snapshot),
-                    typeSize);
-                MemoryFree(snapshot);
-                allocBuffer.AddNativeFrameRoot(structArgObj);
+                allocBuffer.AddNativeValueRootsAndPin(argType, dst);
             } else {
                 dst = MemoryAlloc(1, typeSize);
                 allocBuffer.GetArgBuffers().push_back(dst);
@@ -484,7 +545,20 @@ void MethodInfo::PrepareCJMethodActualArgs(ArgValue* argValues, void* actualArgs
         ParameterInfo* actualParameterInfo = GetActualParameterInfo(actualArgIdx);
         TypeInfo* argType = actualParameterInfo->GetType();
         refField++;
-        if (argType->IsGeneric() || actualParameterInfo->IsGeneric()) {
+        if (argType->IsGeneric()) {
+            auto* genericTi = reinterpret_cast<GenericTypeInfo*>(argType);
+            if (genericTi->IsGeneric()) {
+                argValues->AddReference(argObj);
+                continue;
+            }
+            TypeInfo* resolvedType = GetActualTypeFromGenericType(genericTi, genericArgsArray);
+            CHECK_DETAIL(resolvedType != nullptr, "PrepareCJMethodActualArgs: unresolved parameter type");
+            if (!IsKnownLayoutStruct(resolvedType)) {
+                argValues->AddReference(argObj);
+                continue;
+            }
+            argType = resolvedType;
+        } else if (actualParameterInfo->IsGeneric()) {
             argValues->AddReference(argObj);
             continue;
         }
@@ -518,10 +592,14 @@ void* MethodInfo::RetValueToAny(Value ret, void* sret, TypeInfo* retType)
         MSize typeSize = retType->GetInstanceSize();
         MSize size = MRT_ALIGN(typeSize + TYPEINFO_PTR_SIZE, TYPEINFO_PTR_SIZE);
         MObject* obj = ObjectManager::NewObject(retType, size, AllocType::RAW_POINTER_OBJECT);
+        if (obj == nullptr) {
+            ExceptionManager::CheckAndThrowPendingException("ObjectManager::NewObject return nullptr");
+            return nullptr;
+        }
         if (typeSize == 0) {
             return obj;
         }
-        if (HasSRetNotGeneric()) {
+        if (HasSRetNotGeneric() || HasSRetWithKnowGenericStruct()) {
             Heap::GetBarrier().WriteStruct(obj, reinterpret_cast<Uptr>(obj) + TYPEINFO_PTR_SIZE,
                                            typeSize, reinterpret_cast<Uptr>(sret), typeSize);
         } else if (retType->IsEnum() && !HasSRetWithKnowGenericStruct()) {
@@ -536,6 +614,10 @@ void* MethodInfo::RetValueToAny(Value ret, void* sret, TypeInfo* retType)
     } else if (retType->IsPrimitiveType()) {
         MSize size = MRT_ALIGN(retType->GetInstanceSize() + TYPEINFO_PTR_SIZE, TYPEINFO_PTR_SIZE);
         MObject* obj = ObjectManager::NewObject(retType, size, AllocType::RAW_POINTER_OBJECT);
+        if (obj == nullptr) {
+            ExceptionManager::CheckAndThrowPendingException("ObjectManager::NewObject return nullptr");
+            return nullptr;
+        }
         if (retType->IsUnit()) {
             return obj;
         }
@@ -550,8 +632,17 @@ void* MethodInfo::RetValueToAny(Value ret, void* sret, TypeInfo* retType)
         MSize vArraySize = retType->GetFieldNum() * retType->GetComponentTypeInfo()->GetInstanceSize();
         MSize size = MRT_ALIGN(vArraySize + TYPEINFO_PTR_SIZE, TYPEINFO_PTR_SIZE);
         MObject* obj = ObjectManager::NewObject(retType, size, AllocType::RAW_POINTER_OBJECT);
+        if (obj == nullptr) {
+            ExceptionManager::CheckAndThrowPendingException("ObjectManager::NewObject return nullptr");
+            return nullptr;
+        }
+        if (vArraySize == 0) {
+            return obj;
+        }
+        const void* source = (HasSRetNotGeneric() || HasSRetWithKnowGenericStruct())
+            ? sret : reinterpret_cast<const void*>(ret.ref);
         if (memcpy_s(reinterpret_cast<void*>(reinterpret_cast<Uptr>(obj) + TYPEINFO_PTR_SIZE), vArraySize,
-            reinterpret_cast<void*>(ret.ref), vArraySize) != EOK) {
+            source, vArraySize) != EOK) {
             LOG(RTLOG_ERROR, "RetValueToAny memcpy_s fail");
         }
         return obj;
@@ -654,21 +745,35 @@ void* MethodInfo::ApplyCJMethod(ObjRef instanceObj, void* genericArgs, void* act
             retType = GetActualTypeFromGenericType(reinterpret_cast<GenericTypeInfo*>(retType), genericArgs);
         }
         PrepareSRet(&argValues, sretSlot, retType);
+        if ((HasSRetWithGeneric() || HasSRetWithUnknowGenericStruct()) && sretSlot != nullptr && *sretSlot != nullptr) {
+            scopedAllocBuffer.AddNativeFrameRootAndPin(static_cast<BaseObject*>(*sretSlot));
+        }
     }
     if (instanceObj != nullptr) {
-        // When a struct is passed as 'this' parameter and its size is unknown at compile time,
-        // passed 'this' is a struct object itself
-        // For backward compatibility, version 0 uses IsGenericTypeInfo() for judgment.
-        // This logic does not cover all scenarios, version > 0 fixes this issue.
-        if ((declaringTi->IsStruct() &&
-            ((reflectVersion == 0) ? !declaringTi->IsGenericTypeInfo() : !declaringTi->IsUnknownSize())) ||
-            ((declaringTi->IsEnum() || declaringTi->IsTempEnum()) && !declaringTi->IsEnumKind1())) {
-            MSize thisSize = declaringTi->GetInstanceSize();
-            if (thisSize == 0) {
+        // Generic enum metadata lacks the receiver's unknown-size ABI flag. Keep the managed
+        // object header so methods compiled for a type-dependent layout can read it safely.
+        // For backward compatibility, version 0 uses IsGenericTypeInfo() instead of IsUnknownSize().
+        bool isUnknownSize = (reflectVersion == 0) ? declaringTi->IsGenericTypeInfo() : declaringTi->IsUnknownSize();
+        bool isEnum = declaringTi->IsEnum() || declaringTi->IsTempEnum();
+        if (isEnum && !isUnknownSize &&
+            (!declaringTi->IsGenericTypeInfo() || declaringTi->IsEnumKind0())) {
+            // Enum receiver ABI depends on the enum representation. EnumKind0 is passed as its
+            // i32 tag, option-like reference enums are passed as their associated reference,
+            // and the remaining known-size value layouts use a copied payload pointer.
+            if (declaringTi->IsZeroSizedEnum()) {
                 argValues.AddInt64(0);
+            } else if (declaringTi->IsEnumKind0()) {
+                argValues.AddInt64(instanceObj->Load<I32>(TYPEINFO_PTR_SIZE));
+            } else if (declaringTi->IsOptionLikeRefEnum()) {
+                ObjRef associatedRef = static_cast<ObjRef>(Heap::GetBarrier().ReadReference(
+                    instanceObj, instanceObj->GetRefField(TYPEINFO_PTR_SIZE)));
+                argValues.AddReference(associatedRef);
+            } else if (declaringTi->IsEnumKind1()) {
+                argValues.AddReference(instanceObj);
             } else {
+                MSize thisSize = declaringTi->GetInstanceSize();
                 void* thisDst = MemoryAlloc(1, thisSize);
-                PRINT_FATAL_IF(thisDst == nullptr, "ApplyCJMethod struct this MemoryAlloc failed");
+                PRINT_FATAL_IF(thisDst == nullptr, "ApplyCJMethod enum this MemoryAlloc failed");
                 argBuffers.push_back(thisDst);
                 Heap::GetBarrier().ReadStruct(
                     reinterpret_cast<MAddress>(thisDst),
@@ -676,6 +781,43 @@ void* MethodInfo::ApplyCJMethod(ObjRef instanceObj, void* genericArgs, void* act
                     reinterpret_cast<MAddress>(reinterpret_cast<Uptr>(instanceObj) + TYPEINFO_PTR_SIZE),
                     thisSize);
                 argValues.AddInt64(reinterpret_cast<Uptr>(thisDst));
+            }
+        } else if (declaringTi->IsStruct() && !isUnknownSize) {
+            bool needsBasePtr = static_cast<bool>(modifier & MODIFIER_MUT);
+            MSize thisSize = declaringTi->GetInstanceSize();
+            if (thisSize == 0) {
+                argValues.AddInt64(0);
+                if (needsBasePtr) {
+                    argValues.AddInt64(0);
+                }
+            } else {
+                // Keep the value receiver in a typed, pinned heap object. The callee may
+                // write reference fields into its mutable `this` value after entry; a
+                // one-time scan of an off-heap copy cannot keep those new references alive.
+                // Root a managed input receiver before allocation, which can trigger GC.
+                ObjectRef* sourceRoot = nullptr;
+                if (Heap::IsHeapAddress(instanceObj)) {
+                    sourceRoot = scopedAllocBuffer.AddNativeFrameRoot(instanceObj);
+                }
+                MSize thisObjSize = MRT_ALIGN(thisSize + TYPEINFO_PTR_SIZE, TYPEINFO_PTR_SIZE);
+                ObjRef thisObject = ObjectManager::NewObject(declaringTi, thisObjSize,
+                    AllocType::RAW_POINTER_OBJECT);
+                if (thisObject == nullptr) {
+                    ExceptionManager::CheckAndThrowPendingException("failed to allocate reflected struct receiver");
+                }
+                scopedAllocBuffer.AddNativeFrameRootAndPin(thisObject);
+
+                // Read the root's updated value after allocation. Non-heap receivers are stable.
+                BaseObject* sourceObject = sourceRoot == nullptr ? instanceObj : sourceRoot->object;
+                MAddress thisDst = reinterpret_cast<MAddress>(thisObject) + TYPEINFO_PTR_SIZE;
+                MAddress source = reinterpret_cast<MAddress>(sourceObject) + TYPEINFO_PTR_SIZE;
+                Heap::GetBarrier().WriteStruct(thisObject, thisDst, thisSize, source, thisSize);
+                argValues.AddInt64(thisDst);
+                if (needsBasePtr) {
+                    // The value receiver is a managed snapshot, but the mutable value ABI
+                    // expects a null base pointer for reference-field write barriers.
+                    argValues.AddInt64(0);
+                }
             }
         } else {
             argValues.AddReference(instanceObj);
@@ -694,7 +836,14 @@ void* MethodInfo::ApplyCJMethod(ObjRef instanceObj, void* genericArgs, void* act
             }
             argValues.AddReference(instanceObj);
         } else if (IsInitializer() && declaringTi != nullptr && declaringTi->IsStruct()) {
-            instanceObj = reinterpret_cast<ObjRef>(MemoryAlloc(1, declaringTi->GetInstanceSize()));
+            U32 size = declaringTi->GetInstanceSize();
+            MSize objSize = MRT_ALIGN(size + TYPEINFO_PTR_SIZE, TYPEINFO_PTR_SIZE);
+            ObjRef receiverObj = ObjectManager::NewObject(declaringTi, objSize, AllocType::RAW_POINTER_OBJECT);
+            if (receiverObj == nullptr) {
+                ExceptionManager::CheckAndThrowPendingException("failed to allocate reflected struct receiver");
+            }
+            scopedAllocBuffer.AddNativeFrameRootAndPin(receiverObj);
+            instanceObj = reinterpret_cast<ObjRef>(reinterpret_cast<Uptr>(receiverObj) + TYPEINFO_PTR_SIZE);
             argValues.AddInt64(reinterpret_cast<Uptr>(instanceObj));
             argValues.AddReference(nullptr); // add bp
         }
@@ -743,7 +892,6 @@ void* MethodInfo::ApplyCJMethod(ObjRef instanceObj, void* genericArgs, void* act
     } else if (IsInitializer() && declaringTi != nullptr && declaringTi->IsStruct()) {
         ret.ref = instanceObj;
         void* any = RetValueToAny(ret, sretSlot == nullptr ? nullptr : *sretSlot, declaringTi);
-        MemoryFree(instanceObj);
         MemoryFree(sretSlot == nullptr ? nullptr : *sretSlot);
         MemoryFree(sretSlot);
         return any;
@@ -804,6 +952,7 @@ void* DynamicMethodInfo::ApplyCangjieMethod(void* argsArray)
         VLOG(REPORT, "ApplyCangjieMethod: new object failed and throw OutOfMemoryError");
         ExceptionManager::CheckAndThrowPendingException("ObjectManager::NewObject return nullptr");
     }
+    scopedAllocBuffer.AddNativeFrameRootAndPin(retObj);
 #if defined(__aarch64__)
 #else
     argValues.AddInt64(reinterpret_cast<I64>(&retObj));

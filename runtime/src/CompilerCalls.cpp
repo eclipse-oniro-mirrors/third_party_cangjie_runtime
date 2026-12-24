@@ -830,6 +830,7 @@ static ArrayRef CreateCharArrayFromCString(const TypeInfo* charArray, CString na
         name.Length(), charArray, ObjectManager::ArrayElemBits::ELEM_8B, AllocType::RAW_POINTER_OBJECT);
     if (array == nullptr) {
         ExceptionManager::CheckAndThrowPendingException("CreateCharArrayFromCString: nullptr array");
+        return nullptr;
     }
     for (MIndex i = 0; i < name.Length(); ++i) {
         array->SetPrimitiveElement(i, static_cast<int8_t>(name[i]));
@@ -855,6 +856,7 @@ static ArrayRef CreateStackTrace(const TypeInfo* arrayStackTrace, const TypeInfo
     ArrayRef trace = ObjectManager::NewArray(size, arrayStackTrace, AllocType::RAW_POINTER_OBJECT);
     if (trace == nullptr) {
         ExceptionManager::CheckAndThrowPendingException("CreateStackTrace: nullptr array");
+        return nullptr;
     }
     int stackIndex = 0;
     for (auto frame : srcSracks) {
@@ -871,8 +873,17 @@ static ArrayRef CreateStackTrace(const TypeInfo* arrayStackTrace, const TypeInfo
         StackTraceData frameData;
         // fill frame
         frameData.className = CreateCharArrayFromCString(charArray, className);
+        if (frameData.className == nullptr) {
+            return nullptr;
+        }
         frameData.fileName = CreateCharArrayFromCString(charArray, fileName);
+        if (frameData.fileName == nullptr) {
+            return nullptr;
+        }
         frameData.methodName = CreateCharArrayFromCString(charArray, methodName);
+        if (frameData.methodName == nullptr) {
+            return nullptr;
+        }
         frameData.lineNumber = lineNumber;
 
         // push frame to stack array
@@ -883,6 +894,49 @@ static ArrayRef CreateStackTrace(const TypeInfo* arrayStackTrace, const TypeInfo
         stackIndex++;
     }
     return trace;
+}
+
+class RawPointerCommitGuard {
+public:
+    ~RawPointerCommitGuard()
+    {
+        AllocBuffer* buffer = AllocBuffer::GetAllocBuffer();
+        if (buffer != nullptr) {
+            buffer->CommitRawPointerRegions();
+        }
+    }
+};
+
+static ArrayRef BuildThreadSnapshots(const std::vector<std::unique_ptr<RecordStackInfo>>& records,
+                                     const TypeInfo* arraySnapshot, const TypeInfo* arrayStackTrace,
+                                     const TypeInfo* charArray)
+{
+    ArrayRef allRecords = ObjectManager::NewArray(records.size(), arraySnapshot, AllocType::RAW_POINTER_OBJECT);
+    if (allRecords == nullptr) {
+        ExceptionManager::CheckAndThrowPendingException("GetAllThreadSnapshot: nullptr array");
+        return nullptr;
+    }
+    int recordIndex = 0;
+    for (const auto &record : records) {
+        ThreadSnapshot snapshot = {nullptr, 0, nullptr, 0};
+        snapshot.name = CreateCharArrayFromCString(charArray, record->GetThreadName());
+        if (snapshot.name == nullptr) {
+            return nullptr;
+        }
+        snapshot.id = record->GetStackTid();
+        snapshot.stackTrace = CreateStackTrace(arrayStackTrace, charArray, record->stacks);
+        if (snapshot.stackTrace == nullptr) {
+            return nullptr;
+        }
+        snapshot.state = record->GetThreadState();
+
+        MSize elementSize = allRecords->GetElementSize();
+        MAddress dstAddr = reinterpret_cast<Uptr>(allRecords) + MArray::GetContentOffset() + elementSize * recordIndex;
+        Heap::GetBarrier().WriteStruct(allRecords, dstAddr, elementSize,
+                                       reinterpret_cast<MAddress>(&snapshot), elementSize);
+        recordIndex++;
+    }
+    return allRecords;
 }
 
 static ArrayRef GetAllThreadSnapshot(const TypeInfo* arraySnapshot, const TypeInfo* arrayStackTrace,
@@ -906,44 +960,30 @@ static ArrayRef GetAllThreadSnapshot(const TypeInfo* arraySnapshot, const TypeIn
             threadName = CString(mutator.GetCJThreadName());
         }
 
-        auto record = std::make_unique<RecordStackInfo>(
-            RecordStackInfo(&(mutator.GetUnwindContext()), threadId, threadName, state));
-        record->FillInStackTrace();
+        // Saferegion also includes CJThreads parked at a stable managed stack
+        // context. Preserve their stack traces, but skip contexts that have
+        // not been initialized or do not have a usable top frame.
+        const UnwindContextStatus contextStatus = mutator.GetUnwindContext().GetUnwindContextStatus();
+        const UnwindContext& unwindContext = mutator.GetUnwindContext();
+        const bool hasTopFrame = unwindContext.frameInfo.mFrame.GetIP() != nullptr &&
+            unwindContext.frameInfo.mFrame.GetFA() != nullptr;
+        const bool canWalkStack = contextStatus != UnwindContextStatus::UNKNOWN && hasTopFrame;
+        const UnwindContext* context = canWalkStack ? &unwindContext : nullptr;
+        auto record = std::make_unique<RecordStackInfo>(RecordStackInfo(context, threadId, threadName, state));
+        if (canWalkStack) {
+            record->FillInStackTrace();
+        }
         records.emplace_back(std::move(record));
     });
 
-    ArrayRef allRecords = ObjectManager::NewArray(records.size(), arraySnapshot, AllocType::RAW_POINTER_OBJECT);
-    if (allRecords == nullptr) {
-        ExceptionManager::CheckAndThrowPendingException("GetAllThreadSnapshot: nullptr array");
-    }
-    int recordIndex = 0;
-    for (const auto &record : records) {
-        ThreadSnapshot snapshot;
-        // fill thread snapshot
-        snapshot.name = CreateCharArrayFromCString(charArray, record->GetThreadName());
-        snapshot.id = record->GetStackTid();
-        snapshot.stackTrace = CreateStackTrace(arrayStackTrace, charArray, record->stacks);
-        snapshot.state = record->GetThreadState();
-
-        // push snapshot to record array
-        MSize elementSize = allRecords->GetElementSize();
-        MAddress dstAddr =
-            reinterpret_cast<Uptr>(allRecords) + MArray::GetContentOffset() + elementSize * recordIndex;
-        Heap::GetBarrier().WriteStruct(allRecords, dstAddr, elementSize,
-                                       reinterpret_cast<MAddress>(&snapshot), elementSize);
-        recordIndex++;
-    }
-
-    AllocBuffer* buffer = AllocBuffer::GetAllocBuffer();
-    if (buffer != nullptr) {
-        buffer->CommitRawPointerRegions();
-    }
-    return allRecords;
+    return BuildThreadSnapshots(records, arraySnapshot, arrayStackTrace, charArray);
 }
 
 extern "C" ArrayRef MCC_GetAllThreadSnapshotImpl(const TypeInfo* arraySnapshot, const TypeInfo* arrayStackTrace,
                                                  const TypeInfo* charArray)
 {
+    // Destruct in reverse order: LeaveSaferegion may suspend before the result reaches managed code.
+    RawPointerCommitGuard commitGuard;
     ScopedEnterSaferegion enterSaferegion(false);
     ArrayRef allRecords = nullptr;
     if (MutatorManager::Instance().WorldStopped()) {
@@ -964,7 +1004,9 @@ extern "C" ThreadSnapshot MCC_GetCurrentThreadSnapshotImpl(const TypeInfo* array
         LOG(RTLOG_WARNING, "Current thread is an internal finalizer thread, not a user thread. "
                            "Thread snapshot output may be difficult to interpret.");
     }
-    mutator->EnterSaferegion(true);
+    // Keep raw pointer regions private until LeaveSaferegion returns.
+    RawPointerCommitGuard commitGuard;
+    ScopedEnterSaferegion enterSaferegion(false);
 
     uint32_t threadId = static_cast<uint32_t>(mutator->GetCJThreadId());
     CString threadName;
@@ -979,18 +1021,19 @@ extern "C" ThreadSnapshot MCC_GetCurrentThreadSnapshotImpl(const TypeInfo* array
     RecordStackInfo record(&(mutator->GetUnwindContext()), threadId, threadName, state);
     record.FillInStackTrace();
 
-    ThreadSnapshot snapshot;
+    ThreadSnapshot snapshot = {nullptr, 0, nullptr, 0};
     // fill thread snapshot
     snapshot.name = CreateCharArrayFromCString(charArray, record.GetThreadName());
+    if (snapshot.name == nullptr) {
+        return snapshot;
+    }
     snapshot.id = record.GetStackTid();
     snapshot.stackTrace = CreateStackTrace(arrayStackTrace, charArray, record.stacks);
+    if (snapshot.stackTrace == nullptr) {
+        return snapshot;
+    }
     snapshot.state = record.GetThreadState();
 
-    AllocBuffer* buffer = AllocBuffer::GetAllocBuffer();
-    if (buffer != nullptr) {
-        buffer->CommitRawPointerRegions();
-    }
-    mutator->LeaveSaferegion();
     return snapshot;
 }
 
@@ -1317,11 +1360,26 @@ static TypeInfo* GetActualTypeFromGenericType(GenericTypeInfo* genericTi, void* 
     CHECK_DETAIL(mem != nullptr, "GetActualTypeFromGenericType calloc failed");
     TypeInfo** typeInfos = static_cast<TypeInfo**>(mem);
     for (U64 idx = 0; idx < len; ++idx) {
-        void* genericArg = genericTi->GetGenericArg(idx);
-        for (U64 argIdx = 0; argIdx < cjArray->rawPtr->len; ++argIdx) {
-            if (genericArg == genericArgs->GetGenericArg(argIdx)) {
-                typeInfos[idx] = actualTypeInfos[argIdx];
+        GenericTypeInfo* genericArg = static_cast<GenericTypeInfo*>(genericTi->GetGenericArg(idx));
+        if (genericArg == nullptr) {
+            free(mem);
+            return nullptr;
+        }
+        if (genericArg->IsGenericCustom()) {
+            typeInfos[idx] = GetActualTypeFromGenericType(genericArg, args, genericArgs);
+        } else if (genericArg->IsGeneric()) {
+            for (U64 argIdx = 0; argIdx < cjArray->rawPtr->len; ++argIdx) {
+                if (genericArg == genericArgs->GetGenericArg(argIdx)) {
+                    typeInfos[idx] = actualTypeInfos[argIdx];
+                    break;
+                }
             }
+        } else {
+            typeInfos[idx] = reinterpret_cast<TypeInfo*>(genericArg);
+        }
+        if (typeInfos[idx] == nullptr) {
+            free(mem);
+            return nullptr;
         }
     }
     TypeInfo* ti = TypeInfoManager::GetTypeInfoManager().GetOrCreateTypeInfo(
@@ -1339,7 +1397,7 @@ static bool CheckGenericConstraint(GenericTypeInfo* genericTi, TypeInfo* ti, voi
             constraintTi =
                 GetActualTypeFromGenericType(reinterpret_cast<GenericTypeInfo*>(constraintTi), args, genericArgs);
         }
-        if (constraintTi == nullptr || !ti->IsSubType(constraintTi)) {
+        if (ti == nullptr || !ti->IsGenericConstraintSatisfied(constraintTi)) {
             return false;
         }
     }
@@ -1367,12 +1425,15 @@ extern "C" TypeInfo* MCC_GetOrCreateTypeInfoForReflect(TypeTemplate* tt, void* a
         }
     }
 
+    ReflectInfo* reflectInfo = tt->GetReflectInfo();
+    if (reflectInfo == nullptr || reflectInfo->GetDeclaringGenericTypeInfo() == nullptr) {
+        return nullptr;
+    }
+    GenericTypeInfo* genericArgs = reinterpret_cast<GenericTypeInfo*>(reflectInfo->GetDeclaringGenericTypeInfo());
     Uptr base = reinterpret_cast<Uptr>(&(cjArray->rawPtr->data));
     void* mem = calloc(len, TYPEINFO_PTR_SIZE);
     TypeInfo** typeInfos = static_cast<TypeInfo**>(mem);
     CHECK_DETAIL(mem != nullptr, "MCC_GetOrCreateTypeInfoForReflect calloc failed");
-    GenericTypeInfo* genericArgs = reinterpret_cast<GenericTypeInfo*>(
-        tt->GetReflectInfo()->GetDeclaringGenericTypeInfo());
     for (U64 idx = 0; idx < len; ++idx) {
         typeInfos[idx] = *reinterpret_cast<TypeInfo**>(base + idx * TYPEINFO_PTR_SIZE);
         GenericTypeInfo* genericArg = static_cast<GenericTypeInfo*>(genericArgs->GetGenericArg(idx));
@@ -1822,6 +1883,9 @@ static bool IsTupleTypeOf(ObjectPtr obj, TypeInfo* typeInfo, TypeInfo* targetTyp
     if (ti == nullptr) {
         LOG(RTLOG_FATAL, "IsTupleTypeOf: get typeInfo failed");
     }
+    if (!ti->IsTuple()) {
+        return false;
+    }
     if (ti->GetUUID() == targetTypeInfo->GetUUID()) {
         return true;
     }
@@ -1834,7 +1898,8 @@ static bool IsTupleTypeOf(ObjectPtr obj, TypeInfo* typeInfo, TypeInfo* targetTyp
         U32 offset = ti->GetFieldOffset(idx) + base;
         ObjectPtr curObj = nullptr;
         if (fieldTargetTI->IsRef()) {
-            if (!fieldTypeInfo->IsClass() && !fieldTypeInfo->IsInterface()) {
+            if (!fieldTypeInfo->IsClass() && !fieldTypeInfo->IsInterface() &&
+                !(fieldTypeInfo->IsFunc() && fieldTargetTI->IsFunc())) {
                 return false;
             }
             // obj may point to unboxed or nested tuple data, without an object

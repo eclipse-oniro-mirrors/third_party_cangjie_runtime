@@ -104,6 +104,8 @@ class TransportChannel <: Resource {
             socket.flush()
         } catch (e: IOException) {
             close()
+        } catch (e: SocketTimeoutException) {
+            close()
         }
     }
 

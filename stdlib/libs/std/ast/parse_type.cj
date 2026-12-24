@@ -110,7 +110,7 @@ func createPrimitiveType(tyNode: ASTFormat_Type, nodeBase: ASTFormat_NodeBase): 
         case None => throw ParseASTException()
     }
     var typeBase = primitiveType.GetBase() ?? throw ParseASTException()
-    var typeName: Token = Token(TokenKind.IDENTIFIER, typeBase.GetTypeParameterName()).addPosition(nodeBase.GetBegin())
+    var typeName: Token = createIdentToken(typeBase.GetTypeParameterName()).addPosition(nodeBase.GetBegin())
     let colon: Token = Token(TokenKind.COLON).addPosition(typeBase.GetColonPos())
     // for named parameter types x: Type, type position is in type_pos, otherwise, just use begin
     let typePosition = if (isValidPosition(typeBase.GetTypePos())) {
@@ -130,10 +130,14 @@ func createRefType(tyNode: Option<ASTFormat_RefType>, nodeBase: ASTFormat_NodeBa
     }
     var typeName: Token = match (refType.GetBase()) {
         case Some(v) =>
-            if (!v.GetTypeParameterName().isEmpty()) {
-                Token(TokenKind.IDENTIFIER, v.GetTypeParameterName()).addPosition(nodeBase.GetBegin())
+            let typeParamName = v.GetTypeParameterName()
+            // The empty name path keeps the historical (empty, unpositioned)
+            // token: an empty body cannot inject, only a non-empty body is
+            // gated.
+            if (!typeParamName.isEmpty()) {
+                createIdentToken(typeParamName).addPosition(nodeBase.GetBegin())
             } else {
-                Token(TokenKind.IDENTIFIER, v.GetTypeParameterName())
+                Token(TokenKind.IDENTIFIER, typeParamName)
             }
         case None => throw ParseASTException()
     }
@@ -142,7 +146,7 @@ func createRefType(tyNode: Option<ASTFormat_RefType>, nodeBase: ASTFormat_NodeBa
         case _ => throw ParseASTException()
     }
     var identifier: Token = match (refType.GetRef()) {
-        case Some(v) => Token(TokenKind.IDENTIFIER, v.GetIdentifier()).addPosition(v.GetIdentifierPos())
+        case Some(v) => createIdentToken(v.GetIdentifier()).addPosition(v.GetIdentifierPos())
         case None => throw ParseASTException()
     }
     var lAngle: Token = Token(TokenKind.LT).addPosition(refType.GetLeftAnglePos())
@@ -166,7 +170,7 @@ func createQualifiedType(tyNode: ASTFormat_Type, nodeBase: ASTFormat_NodeBase): 
         case None => throw ParseASTException()
     }
     var typeName: Token = match (qualifiedType.GetBase()) {
-        case Some(v) => Token(TokenKind.IDENTIFIER, v.GetTypeParameterName()).addPosition(nodeBase.GetBegin())
+        case Some(v) => createIdentToken(v.GetTypeParameterName()).addPosition(nodeBase.GetBegin())
         case None => throw ParseASTException()
     }
     let colon: Token = match (qualifiedType.GetBase()) {
@@ -178,7 +182,7 @@ func createQualifiedType(tyNode: ASTFormat_Type, nodeBase: ASTFormat_NodeBase): 
         case None => throw ParseASTException()
     }
     var dot: Token = Token(TokenKind.DOT).addPosition(qualifiedType.GetDotPos())
-    var identifier: Token = Token(TokenKind.IDENTIFIER, qualifiedType.GetField()).addPosition(
+    var identifier: Token = createIdentToken(qualifiedType.GetField()).addPosition(
         qualifiedType.GetFieldPos())
     var lAngle: Token = Token(TokenKind.LT).addPosition(qualifiedType.GetLeftAnglePos())
     var types: ArrayList<TypeNode> = ArrayList<TypeNode>(qualifiedType.GetTypeArguments().size)
@@ -201,7 +205,7 @@ func createParenType(tyNode: ASTFormat_Type, nodeBase: ASTFormat_NodeBase): Type
         case None => throw ParseASTException()
     }
     var typeName: Token = match (parenType.GetBase()) {
-        case Some(v) => Token(TokenKind.IDENTIFIER, v.GetTypeParameterName()).addPosition(nodeBase.GetBegin())
+        case Some(v) => createIdentToken(v.GetTypeParameterName()).addPosition(nodeBase.GetBegin())
         case None => throw ParseASTException()
     }
     let colon: Token = match (parenType.GetBase()) {
@@ -220,7 +224,7 @@ func createTupleType(tyNode: ASTFormat_Type, nodeBase: ASTFormat_NodeBase): Type
         case None => throw ParseASTException()
     }
     var typeName: Token = match (tupleType.GetBase()) {
-        case Some(v) => Token(TokenKind.IDENTIFIER, v.GetTypeParameterName()).addPosition(nodeBase.GetBegin())
+        case Some(v) => createIdentToken(v.GetTypeParameterName()).addPosition(nodeBase.GetBegin())
         case None => throw ParseASTException()
     }
     let colon: Token = match (tupleType.GetBase()) {
@@ -245,7 +249,7 @@ func createThisType(tyNode: ASTFormat_Type, nodeBase: ASTFormat_NodeBase): TypeN
         case None => throw ParseASTException()
     }
     var typeBase = thisType.GetBase() ?? throw ParseASTException()
-    var typeName: Token = Token(TokenKind.IDENTIFIER, typeBase.GetTypeParameterName()).addPosition(nodeBase.GetBegin())
+    var typeName: Token = createIdentToken(typeBase.GetTypeParameterName()).addPosition(nodeBase.GetBegin())
     let colon: Token = Token(TokenKind.COLON).addPosition(typeBase.GetColonPos())
     // for named parameter types x: Type, type position is in type_pos, otherwise, just use begin
     let typePosition = if (isValidPosition(typeBase.GetTypePos())) {
@@ -263,7 +267,7 @@ func createFuncType(tyNode: ASTFormat_Type, nodeBase: ASTFormat_NodeBase): TypeN
         case None => throw ParseASTException()
     }
     var typeName: Token = match (funcType.GetBase()) {
-        case Some(v) => Token(TokenKind.IDENTIFIER, v.GetTypeParameterName()).addPosition(nodeBase.GetBegin())
+        case Some(v) => createIdentToken(v.GetTypeParameterName()).addPosition(nodeBase.GetBegin())
         case None => throw ParseASTException()
     }
     let colon: Token = match (funcType.GetBase()) {
@@ -294,7 +298,7 @@ func createVArrayType(tyNode: ASTFormat_Type, nodeBase: ASTFormat_NodeBase): Typ
         case None => throw ParseASTException()
     }
     var typeName: Token = match (vArrayType.GetBase()) {
-        case Some(v) => Token(TokenKind.IDENTIFIER, v.GetTypeParameterName()).addPosition(nodeBase.GetBegin())
+        case Some(v) => createIdentToken(v.GetTypeParameterName()).addPosition(nodeBase.GetBegin())
         case None => throw ParseASTException()
     }
     let colon: Token = match (vArrayType.GetBase()) {
@@ -324,7 +328,7 @@ func createPrefixType(tyNode: ASTFormat_Type, nodeBase: ASTFormat_NodeBase): Typ
         case None => throw ParseASTException()
     }
     var typeName: Token = match (prefixType.GetBase()) {
-        case Some(v) => Token(TokenKind.IDENTIFIER, v.GetTypeParameterName()).addPosition(nodeBase.GetBegin())
+        case Some(v) => createIdentToken(v.GetTypeParameterName()).addPosition(nodeBase.GetBegin())
         case None => throw ParseASTException()
     }
     let colon: Token = match (prefixType.GetBase()) {

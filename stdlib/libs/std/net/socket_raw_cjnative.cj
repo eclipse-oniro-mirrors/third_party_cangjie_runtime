@@ -10,6 +10,8 @@
 
 package std.net
 
+import std.time.MonoTime
+
 @When[os == "Windows"]
 import std.sync.AtomicBool
 
@@ -342,7 +344,7 @@ public class RawSocket {
 
     private func getLocalAddress(): RawAddress {
         throwIfClosed()
-        let addr = getAddress(this.sockFd, localAddrGet, "local")
+        let addr = getAddress(this.sockFd, CJ_MRT_SockLocalAddrGet, "local")
         let localAddr = unsafe { addr.toRawAddress() }
         unsafe { addr.free() }
         return localAddr
@@ -350,7 +352,7 @@ public class RawSocket {
 
     private func getPeerAddress(): RawAddress {
         throwIfClosed()
-        let addr = getAddress(this.sockFd, peerAddrGet, "remote")
+        let addr = getAddress(this.sockFd, CJ_MRT_SockPeerAddrGet, "remote")
         let peerAddr = unsafe { addr.toRawAddress() }
         unsafe { addr.free() }
         return peerAddr
@@ -391,6 +393,12 @@ class RawSocketImpl {
     }
 
     func sendTo(addr: Array<Byte>, buffer: Array<Byte>, flags: Int32, timeout: Int64): Unit {
+        // SEC-209 fix: one deadline for the whole sendTo call; every EAGAIN wait in the loop
+        // below uses the remaining time of this deadline instead of a full fresh timeout.
+        sendToLoop(addr, buffer, flags, deadlineFromNanos(timeout))
+    }
+
+    func sendToLoop(addr: Array<Byte>, buffer: Array<Byte>, flags: Int32, deadline: ?MonoTime): Unit {
         let totalSize = buffer.size
         var totalSent: Int64 = 0
         while (totalSent < totalSize) {
@@ -414,13 +422,19 @@ class RawSocketImpl {
                 } else if (sentSize == 0) {
                     throw SocketException("The socket is closed.")
                 } else {
-                    processSendResult(timeout)
+                    processSendResult(deadline)
                 }
             }
         }
     }
 
     func send(buffer: Array<Byte>, flags: Int32, timeout: Int64): Unit {
+        // SEC-209 fix: one deadline for the whole send call; every EAGAIN wait in the loop
+        // below uses the remaining time of this deadline instead of a full fresh timeout.
+        sendLoop(buffer, flags, deadlineFromNanos(timeout))
+    }
+
+    func sendLoop(buffer: Array<Byte>, flags: Int32, deadline: ?MonoTime): Unit {
         let bytesToWrite = buffer.size
         var bytesWritten: Int64 = 0
         while (bytesWritten < bytesToWrite) {
@@ -441,13 +455,19 @@ class RawSocketImpl {
                 } else if (writeResult == 0) {
                     throw SocketException("The socket is closed.")
                 } else {
-                    processSendResult(timeout)
+                    processSendResult(deadline)
                 }
             }
         }
     }
 
     func receiveFrom(size: Int64, buffer: Array<Byte>, flags: Int32, timeout: Int64): (RawAddress, Int64) {
+        // SEC-209 fix: one deadline for the whole receiveFrom call; every EAGAIN wait in the
+        // loop below uses the remaining time of this deadline instead of a full fresh timeout.
+        return receiveFromLoop(size, buffer, flags, deadlineFromNanos(timeout))
+    }
+
+    func receiveFromLoop(size: Int64, buffer: Array<Byte>, flags: Int32, deadline: ?MonoTime): (RawAddress, Int64) {
         var recvSize: Int32 = 0
         let addrArr = Array<Byte>(size, repeat: 0)
         while (true) {
@@ -465,7 +485,7 @@ class RawSocketImpl {
                 } else if (recvSize == 0) {
                     return (RawAddress(addrArr), 0)
                 } else {
-                    processRecvResult(timeout)
+                    processRecvResult(deadline)
                 }
             }
         }
@@ -473,6 +493,12 @@ class RawSocketImpl {
     }
 
     func receive(buffer: Array<Byte>, flags: Int32, timeout: Int64): Int64 {
+        // SEC-209 fix: one deadline for the whole receive call; every EAGAIN wait in the loop
+        // below uses the remaining time of this deadline instead of a full fresh timeout.
+        return receiveLoop(buffer, flags, deadlineFromNanos(timeout))
+    }
+
+    func receiveLoop(buffer: Array<Byte>, flags: Int32, deadline: ?MonoTime): Int64 {
         var recvSize: Int32 = 0
         while (true) {
             unsafe {
@@ -484,18 +510,22 @@ class RawSocketImpl {
                 } else if (recvSize == 0) {
                     return 0
                 } else {
-                    processRecvResult(timeout)
+                    processRecvResult(deadline)
                 }
             }
         }
         return Int64(recvSize)
     }
 
-    func processSendResult(timeout: Int64): Unit {
+    func processSendResult(deadline: ?MonoTime): Unit {
         unsafe {
             if (CJ_SockErrnoGet() != ERRNO_SOCK_EAGAIN) {
                 socketProcessErrno(ErrnoLabel.Write)
             } else {
+                // Compute the remaining budget only after ruling out real socket errors, so a
+                // deadline expiring during the same failed call cannot shadow errors like
+                // ECONNRESET with a timeout exception.
+                let timeout = remainingTimeoutNanos(deadline, ErrnoLabel.Write)
                 let waitCode = if (timeout == -1) {
                     CJ_MRT_SockWaitSend(this.sockFd)
                 } else {
@@ -508,11 +538,14 @@ class RawSocketImpl {
         }
     }
 
-    func processRecvResult(timeout: Int64): Unit {
+    func processRecvResult(deadline: ?MonoTime): Unit {
         unsafe {
             if (CJ_SockErrnoGet() != ERRNO_SOCK_EAGAIN) {
                 socketProcessErrno(ErrnoLabel.Read)
             } else {
+                // Same as processSendResult: only compute the remaining budget for the EAGAIN
+                // wait, keeping real socket errors reported ahead of timeout exceptions.
+                let timeout = remainingTimeoutNanos(deadline, ErrnoLabel.Read)
                 let waitCode = if (timeout == -1) {
                     CJ_MRT_SockWaitRecv(this.sockFd)
                 } else {
@@ -639,6 +672,11 @@ class RawSocketImpl {
         let writeSize = buffer.size
         var writeToBufferSize: Int64 = 0
         bufferInit()
+        // SEC-209 fix: one deadline for the whole send call; retries of CJ_SOCKET_BufferWrite
+        // below get the remaining time of this deadline instead of a full fresh timeout.
+        // Duration.Zero keeps a non-blocking attempt for every call: each retry either makes
+        // progress or throws, matching the previous per-call zero-timeout behavior.
+        let deadline = deadlineFromNanos(timeout)
         while (writeToBufferSize < writeSize) {
             let bufferOnceSize: Int64 = getOnceSendSize(writeSize - writeToBufferSize)
             var copyLen: Int32 = 0
@@ -661,12 +699,13 @@ class RawSocketImpl {
             writeToBufferSize += bufferOnceSize
             var bufferSentSize: Int64 = 0
             while (bufferSentSize < bufferOnceSize) {
+                let timeoutNano = if (timeout == 0) { timeout } else { remainingTimeoutNanos(deadline, ErrnoLabel.Write) }
                 let writeLen = unsafe {
                     CJ_SOCKET_BufferWrite(
                         this.socketBufferPtr,
                         UIntNative(bufferSentSize),
                         Int32(bufferOnceSize - bufferSentSize),
-                        timeout,
+                        timeoutNano,
                         flags
                     )
                 }

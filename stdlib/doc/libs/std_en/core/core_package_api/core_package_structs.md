@@ -799,6 +799,10 @@ Function: Clones the specified range of the array.
 >    - When hasEnd is false, the end value is not effective (regardless of the isClosed parameter), and the slice includes all elements up to the last element of the original array.
 > 2. The step of range may be positive or negative. When it is negative,
 >    elements are cloned from the high end of the range to the low end.
+> 3. When the absolute value of the step is close to `Int64.Max` or `Int64.Min` (e.g., `Int64.Min`, `Int64.Min + 1`, `Int64.Max`),
+>    the internal computation of the element count wraps around, which may result in fewer elements than expected
+>    (e.g., an empty array) or a [NegativeArraySizeException](core_package_exceptions.md#class-negativearraysizeexception).
+>    When using such extreme steps, it is recommended to validate the range and step first.
 
 Parameters:
 
@@ -811,6 +815,7 @@ Returns:
 Exceptions:
 
 - [IndexOutOfBoundsException](core_package_exceptions.md#class-indexoutofboundsexception) - Throws an exception when range exceeds the array bounds.
+- [NegativeArraySizeException](core_package_exceptions.md#class-negativearraysizeexception) - Throws an exception when the internal computation of the element count wraps around to a negative value, with the absolute value of the range step close to `Int64.Max` or `Int64.Min`.
 
 Example:
 
@@ -2156,6 +2161,7 @@ Returns:
 Exceptions:
 
 - [IndexOutOfBoundsException](core_package_exceptions.md#class-indexoutofboundsexception) - Thrown if the parameters do not meet the specified value ranges.
+- [OverflowException](core_package_exceptions.md#class-overflowexception) - Thrown when `start + len` exceeds the range of [Int64](core_package_intrinsics.md#int64) (e.g., `start` or `len` is `Int64.Max`) and the boundary validation computation overflows.
 
 Example:
 
@@ -2413,6 +2419,7 @@ Returns:
 Exceptions:
 
 - [IllegalArgumentException](../../core/core_package_api/core_package_exceptions.md#class-illegalargumentexception) - Thrown if `count <= 0`.
+- [OverflowException](../../core/core_package_api/core_package_exceptions.md#class-overflowexception) - Thrown when count is extremely large (close to [Int64](core_package_intrinsics.md#int64).Max) and the computation of the number of elements overflows.
 
 <!--Del_sink-->
 ### func step(Int64)
@@ -6325,6 +6332,7 @@ Function: [Duration](core_package_structs.md#struct-duration) represents a time 
 >
 > - [Duration](core_package_structs.md#struct-duration) ranges from [Duration](core_package_structs.md#struct-duration).Min to [Duration](core_package_structs.md#struct-duration).Max, represented numerically as [-2<sup>63</sup>, 2<sup>63</sup>) (in seconds), with nanosecond precision.
 > - Each time unit in [Duration](core_package_structs.md#struct-duration) is represented as an integer. If the actual value is not an integer, it is rounded toward the smaller absolute value. For example, when calling the `toHours` method on a [Duration](core_package_structs.md#struct-duration) instance representing `1 hour 30 minutes 46 seconds`, it will return 1 instead of 1.5 or 2.
+> - The overflow checks of the addition (`+`) and subtraction (`-`) operations are based on exact integer comparison of the seconds part and do not produce false positives; the overflow checks of unit conversion methods such as `toMicroseconds` compare the conversion result against the range of [Int64](core_package_intrinsics.md#int64), and the upper bound of this comparison is rounded down by integer division. This may cause a false positive when the converted value is exactly close to the [Int64](core_package_intrinsics.md#int64) boundary, incorrectly throwing an [ArithmeticException](core_package_exceptions.md#class-arithmeticexception) on boundary values that are still within the valid range.
 
 Parent Types:
 
@@ -7991,9 +7999,14 @@ Returns:
 
 - [CPointer](core_package_intrinsics.md#cpointert)\<T> - The allocated pointer of type T.
 
+> **Note:**
+>
+> Zero-sized types are not supported: when `T` is a zero-sized type such as `Unit`, `Empty`, or `VArray<T, $0>`, `sizeOf<T>()` is 0, and computing the allocation length performs a division by zero, throwing an [ArithmeticException](core_package_exceptions.md#class-arithmeticexception).
+
 Exceptions:
 
 - [IllegalArgumentException](core_package_exceptions.md#class-illegalargumentexception) - Thrown when the input parameter is negative.
+- [ArithmeticException](core_package_exceptions.md#class-arithmeticexception) - Thrown when `T` is a zero-sized type (e.g., `Unit`, `Empty`, `VArray<T, $0>`) and the allocation length computation divides by the type size 0.
 
 Example:
 
@@ -8901,6 +8914,7 @@ Parameters:
 Exceptions:
 
 - [IllegalArgumentException](core_package_exceptions.md#class-illegalargumentexception) - Thrown when attempting to construct a string whose length exceeds [the maximum value of UInt32](./core_package_intrinsics.md#uint32).
+- [IllegalArgumentException](core_package_exceptions.md#class-illegalargumentexception) - Thrown when the collection contains an extremely large number of elements and the computation of the total encoded byte length exceeds the range of [Int64](core_package_intrinsics.md#int64); the internal buffer allocation length wraps around, and the exception is thrown when writing an element.
 
 Example:
 
@@ -11594,7 +11608,7 @@ public func padStart(totalWidth: Int64, padding!: String = " "): String
 
 Function: Right-aligns the original string to the specified length. If the original string's length is less than the specified length, pads the left side with the specified string.
 
-If the specified length is less than the string length, returns the string itself (no truncation). If the specified length is greater, pads the left side with the padding string. If padding length > 1, the resulting string may exceed the specified length.
+If the specified length is less than the string length, returns the string itself (no truncation). If the specified length is greater than or equal to the string length, pads the left side with the padding string. If padding length > 1, the resulting string may exceed the specified length.
 
 Parameters:
 
@@ -11607,7 +11621,9 @@ Returns:
 
 Exceptions:
 
-- [IllegalArgumentException](core_package_exceptions.md#class-illegalargumentexception) - Thrown if totalWidth < 0.
+- [IllegalArgumentException](core_package_exceptions.md#class-illegalargumentexception) - Thrown in any of the following cases:
+    - totalWidth < 0.
+    - No early return occurs (i.e., totalWidth is greater than or equal to the string length and not 0), and padding is an empty string.
 
 Example:
 
@@ -14283,7 +14299,7 @@ Function: Returns a substring slice based on the given range.
 > **Note:**
 >
 > 1. If the `range` parameter is constructed using the [Range](core_package_structs.md#struct-ranget-where-t--countablet--comparablet--equatablet) constructor:
->    - The `start` value is exactly what was passed to the constructor, unaffected by the `hasStart` parameter.
+>    - The `start` value is exactly what was passed to the constructor, unaffected by the `hasStart` parameter. That is, when `hasStart` is false, this operator does not set `start` to 0 as the `[]` operator of [Array](core_package_structs.md#struct-arrayt) does; instead, it directly uses the `start` value passed at construction for range boundary validation. The behaviors differ, so pay special attention when using it.
 >    - When `hasEnd` is false, the `end` value is ignored (regardless of the `isClosed` parameter), and the substring extends to the end of the original string.
 > 2. The step size of the range must be 1.
 
@@ -14388,7 +14404,7 @@ Function: Gets a slice of the current string according to the given range. The s
 > - Experimental API, for test verification only; the specification and implementation may still change; use with caution.
 > - Platform not supported: OpenHarmony.
 > - If the parameter range is a [Range](core_package_structs.md#struct-ranget-where-t--countablet--comparablet--equatablet) instance constructed with the [Range](core_package_structs.md#struct-ranget-where-t--countablet--comparablet--equatablet) constructor, the behavior is as follows:
->     - start is the value passed to the constructor itself, regardless of the hasStart value passed at construction.
+>     - start is the value passed to the constructor itself, regardless of the hasStart value passed at construction. That is, when hasStart is false, this operator does not set start to 0 as the `[]` operator of [Array](core_package_structs.md#struct-arrayt) does; instead, it directly uses the start value passed at construction for range boundary validation. The behaviors differ, so pay special attention when using it.
 >     - When hasEnd is false, end takes no effect regardless of the isClosed value passed at construction, and the string slice extends to the last element of the original string.
 > - The step of range can only be 1.
 
@@ -14439,7 +14455,7 @@ Function: Gets a slice of the current string according to the given range. The s
 > - Experimental API, for test verification only; the specification and implementation may still change; use with caution.
 > - Platform not supported: OpenHarmony.
 > - If the parameter range is a [Range](core_package_structs.md#struct-ranget-where-t--countablet--comparablet--equatablet) instance constructed with the [Range](core_package_structs.md#struct-ranget-where-t--countablet--comparablet--equatablet) constructor, the behavior is as follows:
->     - start is the value passed to the constructor itself, regardless of the hasStart value passed at construction.
+>     - start is the value passed to the constructor itself, regardless of the hasStart value passed at construction. That is, when hasStart is false, this operator does not set start to 0 as the `[]` operator of [Array](core_package_structs.md#struct-arrayt) does; instead, it directly uses the start value passed at construction for range boundary validation. The behaviors differ, so pay special attention when using it.
 >     - When hasEnd is false, end takes no effect regardless of the isClosed value passed at construction, and the string slice extends to the last element of the original string.
 > - The step of range can only be 1.
 
