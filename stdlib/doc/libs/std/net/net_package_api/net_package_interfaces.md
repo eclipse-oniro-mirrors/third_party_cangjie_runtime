@@ -45,6 +45,8 @@ mut prop receiveTimeout: ?Duration
 
 功能：设置和读取 `receiveFrom` 超时时间，无超时时间设置为 `None`。
 
+超时时间约束单次接收操作内的每次底层等待；不同实现路径的总耗时语义不同，详见各实现类的说明。
+
 如果设置的时间过小将会设置为最小时钟周期值；过大时将设置为最大超时时间（2<sup>63</sup>-1 纳秒）；默认值为 `None`。
 
 类型：?[Duration](../../core/core_package_api/core_package_structs.md#struct-duration)
@@ -74,6 +76,8 @@ mut prop sendTimeout: ?Duration
 ```
 
 功能：设置和读取 `sendTo` 超时时间，默认设置为 `None`。
+
+超时时间约束单次发送操作内的每次底层等待；不同实现路径的总耗时语义不同，详见各实现类的说明。
 
 如果设置的时间过小将会设置为最小时钟周期值；过大时将设置为最大超时时间（2<sup>63</sup>-1 纳秒）；默认值为 `None`。
 
@@ -219,6 +223,8 @@ public interface StreamingSocket <: IOStream & Resource & ToString {
 读写字节始终保持有序，但不保证传输过程中的分包策略及大小与发包时一致。例如：一端发送 10 字节报文后，又发送了 15 字节报文，对端可能分别收到 10 字节 和 15 字节报文，也可能一次性收到 25 字节的一个报文。
 当收到一段异常报文时，将返回报文长度为 -1 。
 
+当本端套接字已通过 `close` 关闭后，以非空缓冲区调用 `read()` 不会抛出异常，而是返回 `0`，此时无法与对端正常关闭连接（返回 `0`）的情形区分；以空缓冲区调用 `read()` 仍会抛出 [IllegalArgumentException](../../core/core_package_api/core_package_exceptions.md#class-illegalargumentexception)；而调用 `write()` 则会抛出 [SocketException](net_package_exceptions.md#class-socketexception)。
+
 父类型：
 
 - [IOStream](../../io/io_package_api/io_package_interfaces.md#interface-iostream)
@@ -246,6 +252,8 @@ mut prop readTimeout: ?Duration
 ```
 
 功能：设置和读取读超时时间。
+
+超时时间约束单次读操作内的每次底层等待；不同实现路径的总耗时语义不同，详见各实现类的说明。
 
 如果设置的时间过小将会设置为最小时钟周期值；过大时将设置为最大超时时间（2<sup>63</sup>-1 纳秒）；默认值为 `None`。
 
@@ -276,6 +284,8 @@ mut prop writeTimeout: ?Duration
 ```
 
 功能：设置和读取写入超时时间。
+
+超时时间约束单次写操作内的每次底层等待；不同实现路径的总耗时语义不同，详见各实现类的说明。
 
 如果设置的时间过小将会设置为最小时钟周期值；过大时将设置为最大超时时间（2<sup>63</sup>-1 纳秒）；默认值为 `None`。
 

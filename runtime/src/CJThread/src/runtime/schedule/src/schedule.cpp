@@ -1174,6 +1174,12 @@ void ScheduleExitMode(struct Schedule *schedule, bool threadExit)
     ScheduleProcessorFree(schedule);
 }
 
+ScheduleType ScheduleGetType(ScheduleHandle scheduleHandle)
+{
+    auto* schedule = reinterpret_cast<struct Schedule*>(scheduleHandle);
+    return schedule != nullptr ? schedule->scheduleType : SCHEDULE_DEFAULT;
+}
+
 /* Stops the current scheduling framework. Note: This interface suspends the thread without
  * exiting, so that the thread exits with the process. This interface cannot be used outside
  * the scheduling framework. */
@@ -1555,7 +1561,7 @@ void TryRunCJSingleModeThread()
         if (g_scheduleManager.cjSingleModeThreadRetryTime.load() < MAX_RETRY_CJSINGLETHREAD_COUNT &&
             (CurrentNanotimeGet() - startTime > MAX_RUN_CJSINGLETHREAD_TIME ||
             runCount >= MAX_RUN_CJSINGLETHREAD_COUNT ||
-            HasHigherPriorityTask == nullptr ? false : HasHigherPriorityTask())) {
+            (HasHigherPriorityTask != nullptr && HasHigherPriorityTask()))) {
             atomic_fetch_add(&g_scheduleManager.cjSingleModeThreadRetryTime, 1U);
             while (!PostTask(reinterpret_cast<void*>(TryRunCJSingleModeThread))) {}
             break;
@@ -1563,6 +1569,11 @@ void TryRunCJSingleModeThread()
         
         g_scheduleManager.cjSingleModeThreadRetryTime.store(0);
         pthread_mutex_lock(&g_scheduleManager.cjSingleModeThreadListLock);
+        // Another callback may have drained the list since the previous check.
+        if (DulinkIsEmpty(&(g_scheduleManager.cjSingleModeThreadList))) {
+            pthread_mutex_unlock(&g_scheduleManager.cjSingleModeThreadListLock);
+            break;
+        }
         struct Dulink* scheduleCJUIThreadNode = (&(g_scheduleManager.cjSingleModeThreadList))->prev;
         struct CJThread* cjthread = DULINK_ENTRY(scheduleCJUIThreadNode, struct CJThread, cjSingleModeThreadDulink);
         DulinkRemove(&(cjthread->cjSingleModeThreadDulink));

@@ -61,9 +61,11 @@ int64_t GetSystemTimeOrUserTime(int32_t pid, int8_t kind)
         return usage.ru_stime.tv_sec * SECOND_TO_MILLI_SECOND + usage.ru_stime.tv_usec / MILLI_SECOND_TO_MICRO_SECOND;
     }
 #else
-    struct proc_taskinfo pti;
+    // Zero-init and demand a complete struct: proc_pidinfo may return fewer bytes than
+    // requested, in which case reading the struct fields would use uninitialized data.
+    struct proc_taskinfo pti = {0};
     int result = proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &pti, sizeof(pti));
-    if (result <= 0) { // result == 0 means the number of bytes written into provided buffer is `0`
+    if (result != (int)sizeof(pti)) { // result == 0 means the number of bytes written into provided buffer is `0`
         return ERROR_GET_PROCESS_TIME_FAILED;
     }
 
@@ -283,11 +285,13 @@ char* GetProcessArgs(pid_t pid, size_t* length)
     }
 
     int mib3[SYSCTL_ARGNUM_PROCARGS2] = {CTL_KERN, KERN_PROCARGS2, pid};
-    size = (size_t)maxArgsLen;
     int ret = -1;
     int retry = 0;
 
     while (retry < MAX_RETRY) {
+        // Reset the buffer size on every attempt: a failed sysctl call is allowed to update
+        // *oldlenp, and retrying with such a stale value would truncate the query.
+        size = (size_t)maxArgsLen;
         ret = sysctl(mib3, SYSCTL_ARGNUM_PROCARGS2, argv, &size, NULL, 0);
         if (ret == 0) {
             break;
@@ -321,19 +325,54 @@ char* SkipExecPath(char* argvStart, char* argvEnd)
     char* cp = argvStart;
     for (; cp < argvEnd; ++cp) {
         if (*cp == '\0') {
-            // End of evec_path reached.
+            // End of exec_path reached.
             break;
         }
     }
+    if (cp >= argvEnd) {
+        return argvEnd;
+    }
 
-    return SkipZeroChar(cp, argvEnd);
+    /*
+     * KERN_PROCARGS2 layout (empirically verified on darwin, issue 1759:
+     * 38/38 path-length sweep): [argc][exec_path\0][pad \0][argv[0]\0 ...
+     * argv[argc-1]\0][envp...]. The kernel pads from the end of exec_path
+     * up to the next pointer-size boundary relative to the exec_path start.
+     * Skipping ALL consecutive zeros would also swallow an empty argv[0]
+     * (its single '\0' is indistinguishable from the padding) and shift
+     * command/arguments one slot, leaking envp[0] into process.arguments.
+     */
+    size_t execLen = (size_t)(cp - argvStart);
+    size_t wordSize = sizeof(char*);
+    size_t pad = (wordSize - ((execLen + 1) % wordSize)) % wordSize;
+    char* argv0Start = cp + 1 + pad;
+    if (argv0Start > argvEnd) {
+        return argvEnd;
+    }
+
+    // Defensive: the pad area must be all zeros; otherwise the buffer does
+    // not match the expected kernel layout. Fail closed instead of
+    // returning shifted (potentially leaking) data.
+    for (char* p = cp + 1; p < argv0Start; ++p) {
+        if (*p != '\0') {
+            return argvEnd;
+        }
+    }
+
+    return argv0Start;
 }
 
 void GetProcessCmdAndEnv(pid_t pid, ProcessInfo* out)
 {
     size_t size = 0;
     char* argv = GetProcessArgs(pid, &size);
-    if (argv == NULL || size == 0) {
+    if (argv == NULL) {
+        return;
+    }
+    // sizeof(int) bytes of argc must be present; a shorter buffer would leave argc and the
+    // following exec_path scan reading past the valid data returned by sysctl.
+    if (size < sizeof(int)) {
+        free(argv);
         return;
     }
 
@@ -436,9 +475,11 @@ char* GetCurrentWorkingDirectory(pid_t pid)
     workingDirectory[length] = '\0';
     return workingDirectory;
 #else
-    struct proc_vnodepathinfo vpi;
+    // Zero-init and demand a complete struct: a short proc_pidinfo return would leave
+    // vip_path unterminated or filled with uninitialized stack data.
+    struct proc_vnodepathinfo vpi = {0};
     int ret = proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &vpi, sizeof(vpi));
-    if (ret <= 0) {
+    if (ret != (int)sizeof(vpi)) {
         return NULL;
     }
 

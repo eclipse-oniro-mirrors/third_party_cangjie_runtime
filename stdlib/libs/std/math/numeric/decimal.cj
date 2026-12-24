@@ -767,13 +767,16 @@ public struct Decimal <: Comparable<Decimal> & Hashable & ToString {
      *
      * @return: the result of (this / @p d) rounded according to the precision and roundingMode.
      *
-     * @throws IllegalArgumentException if @p d == 0.
+     * @throws IllegalArgumentException if @p d == 0 or precision is negative.
      * @throws OverflowException if the target Decimal is not in the range of
      * [-(maxValue(precision) * (10 ^ {Int32.MAX})), maxValue(precision) * (10 ^ {Int32.MAX})]
      *
      * @since 0.46.1
      */
     public func divWithPrecision(d: Decimal, precision: Int64, roundingMode!: RoundingMode = HalfEven): Decimal {
+        if (precision < 0) {
+            throw IllegalArgumentException("Invalid argument 'precision': expected a non-negative value, got ${precision}.")
+        }
         // if precision is 0, process same with without precision paramter.
         if (precision == 0) {
             return divWithContext(d, roundingMode)
@@ -865,10 +868,14 @@ public struct Decimal <: Comparable<Decimal> & Hashable & ToString {
      *
      * @return: a Decimal rounded according to @p precision and @p roundingMode.
      *
+     * @throws IllegalArgumentException if precision is negative.
      * @throws OverflowException if the target Decimal is not in the range of
      * [-(maxValue(precision) * (10 ^ {Int32.MAX})), maxValue(precision) * (10 ^ {Int32.MAX})]
      */
     public func roundWithPrecision(precision: Int64, roundingMode!: RoundingMode = RoundingMode.HalfEven): Decimal {
+        if (precision < 0) {
+            throw IllegalArgumentException("Invalid argument 'precision': expected a non-negative value, got ${precision}.")
+        }
         if (precision == 0 || precision >= this.precision) {
             return this
         }
@@ -1081,12 +1088,16 @@ public struct Decimal <: Comparable<Decimal> & Hashable & ToString {
      *
      * @return: the result of (this ^ {@p n}) rounded according to the precision and roundingMode.
      *
+     * @throws IllegalArgumentException if precision is negative.
      * @throws OverflowException if the target Decimal is not in the range of
      * [-(maxValue(precision) * (10 ^ {Int32.MAX})), maxValue(precision) * (10 ^ {Int32.MAX})]
      *
      * @since 0.46.1
      */
     public func powWithPrecision(n: Int64, precision: Int64, roundingMode!: RoundingMode = RoundingMode.HalfEven): Decimal {
+        if (precision < 0) {
+            throw IllegalArgumentException("Invalid argument 'precision': expected a non-negative value, got ${precision}.")
+        }
         if (n == 0) {
             return Decimal(BIGINT_ONE, 0)
         }

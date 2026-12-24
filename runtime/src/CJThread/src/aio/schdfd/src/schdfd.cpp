@@ -9,6 +9,7 @@
 
 #include <cerrno>
 #include <cstdint>
+#include <sched.h>
 #include "schdfd_impl.h"
 #include "schedule_impl.h"
 #include "processor.h"
@@ -282,6 +283,12 @@ static inline void SchdfdDispatchReadyCJThread(struct CJThread *cjthread)
     }
 
     struct Schedule *schedule = cjthread->schedule;
+    // A foreign-thread CJThread parks on its owner OS thread. Keep its lifecycle entry in
+    // the scheduler, but do not publish the intrusive node to a run queue on wakeup.
+    if (schedule->scheduleType == SCHEDULE_FOREIGN_THREAD) {
+        ProcessorWake(schedule, nullptr);
+        return;
+    }
     if (ScheduleGet() != schedule || CJThreadGet() == nullptr) {
         ScheduleGlobalWrite(&cjthread, 1);
     } else {
@@ -399,9 +406,17 @@ int SchdfdDeregister(SignedSocket fd)
         LOG_ERROR(ERRNO_SCHDFD_FD_CLOSING, "fd %u not registered or double closed", fd);
         return ERRNO_SCHDFD_FD_CLOSING;
     }
-    while (atomic_load(&schdFd->netpollState) != NETPOLL_ADDED &&
-           !atomic_compare_exchange_strong(&schdFd->netpollState, &expectState, NETPOLL_CLOSING)) {
-        expectState = NETPOLL_TO_ADD;
+    NetpollState state = atomic_load(&schdFd->netpollState);
+    while (state != NETPOLL_ADDED && state != NETPOLL_CLOSING) {
+        if (state == NETPOLL_ADDING) {
+            sched_yield();
+        } else if (state == NETPOLL_TO_ADD) {
+            expectState = NETPOLL_TO_ADD;
+            if (atomic_compare_exchange_strong(&schdFd->netpollState, &expectState, NETPOLL_CLOSING)) {
+                break;
+            }
+        }
+        state = atomic_load(&schdFd->netpollState);
     }
     SchdfdWakeall(schdFd);
     SchdfdDecref(fd, true);
@@ -432,9 +447,17 @@ void WakeallFd(SignedSocket fd)
         LOG_ERROR(ERRNO_SCHDFD_FD_CLOSING, "fd %u not registered or double closed", fd);
         return;
     }
-    while (atomic_load(&schdFd->netpollState) != NETPOLL_ADDED &&
-           !atomic_compare_exchange_strong(&schdFd->netpollState, &expectState, NETPOLL_CLOSING)) {
-        expectState = NETPOLL_TO_ADD;
+    NetpollState state = atomic_load(&schdFd->netpollState);
+    while (state != NETPOLL_ADDED && state != NETPOLL_CLOSING) {
+        if (state == NETPOLL_ADDING) {
+            sched_yield();
+        } else if (state == NETPOLL_TO_ADD) {
+            expectState = NETPOLL_TO_ADD;
+            if (atomic_compare_exchange_strong(&schdFd->netpollState, &expectState, NETPOLL_CLOSING)) {
+                break;
+            }
+        }
+        state = atomic_load(&schdFd->netpollState);
     }
     SchdfdWakeall(schdFd);
     SchdfdDecref(fd, false);

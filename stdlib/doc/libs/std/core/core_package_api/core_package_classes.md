@@ -855,6 +855,10 @@ public func get(timeout: Duration): T
 
 需指定等待的超时时间，如果相应的线程在指定时间内未完成执行，则该函数将抛出异常[TimeoutException](./core_package_exceptions.md#class-timeoutexception)。如果 timeout <= Duration.Zero，等同于 get()，即不限制等待时长。如果线程抛出异常退出执行，在 get 调用处将继续抛出该异常。
 
+> **注意：**
+>
+> 当 [Future](#class-futuret) 尚未完成时，timeout 不接受 [Duration](./core_package_structs.md#struct-duration).Max：传入 [Duration](./core_package_structs.md#struct-duration).Max 时，超时时长转纳秒会超出 [Int64](./core_package_intrinsics.md#int64) 表示范围，抛出 [ArithmeticException](./core_package_exceptions.md#class-arithmeticexception)。若 [Future](#class-futuret) 已经完成，则直接返回执行结果，不会进行超时时长转换。如需无限等待，请使用不带参数的 [get()](core_package_classes.md#func-get)。
+
 参数：
 
 - timeout: [Duration](./core_package_structs.md#struct-duration) - 等待时间。
@@ -866,6 +870,7 @@ public func get(timeout: Duration): T
 异常：
 
 - [TimeoutException](./core_package_exceptions.md#class-timeoutexception) - 如果相应的线程在指定时间内未完成执行，则该函数将抛出此异常。
+- [ArithmeticException](./core_package_exceptions.md#class-arithmeticexception) - 当 [Future](#class-futuret) 尚未完成，且 timeout 为 [Duration](./core_package_structs.md#struct-duration).Max、超时时长转纳秒超出 [Int64](core_package_intrinsics.md#int64) 表示范围时，抛出此异常；[Future](#class-futuret) 已完成时直接返回结果，不抛出此异常。
 
 示例：
 
@@ -4356,6 +4361,10 @@ public func reserve(additional: Int64): Unit
 
 - additional: [Int64](core_package_intrinsics.md#int64) - 指定 [StringBuilder](core_package_classes.md#class-stringbuilder) 的扩容大小。
 
+异常：
+
+- [OverflowException](core_package_exceptions.md#class-overflowexception) - 当 additional 为极大值（接近 [Int64](core_package_intrinsics.md#int64).Max），扩容容量计算发生整数溢出时，抛出异常。
+
 示例：
 
 <!-- verify -->
@@ -4661,6 +4670,10 @@ public mut prop name: String
 ```
 
 功能：获取或设置线程的名称，获取设置都具有原子性。
+
+> **注意：**
+>
+> 设置的名称会同步到运行时线程；运行时以固定缓冲区存储线程名，因此通过 [ThreadSnapshot](core_package_classes.md#class-threadsnapshot) 等运行时快照读取到的线程名最多保留 31 字节，超出部分被截断，且按缓冲区中首个 NUL 截断，可能与设置值不一致。
 
 类型：[String](core_package_structs.md#struct-string)
 
@@ -5058,6 +5071,10 @@ public let name: String
 ```
 
 功能：获取线程的名称。
+
+> **注意：**
+>
+> 快照名称来自运行时的固定缓冲区，最多保留 31 字节，超出部分被截断，且按缓冲区中首个 NUL 截断。此外，若快照生成期间其他线程正在修改线程名，读取到的名称可能是不完整的撕裂结果，不能保证与任一时刻设置的名称完全一致。
 
 类型：[String](core_package_structs.md#struct-string)
 

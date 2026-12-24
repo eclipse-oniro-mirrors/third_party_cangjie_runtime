@@ -347,7 +347,7 @@ func getRootLen(path: String): Int64 {
 func getRootLen(path: String @local?): Int64 {
     let raw = unsafe { path.rawData() }
     // "c:" || "c:\\"
-    if (raw.size > 1 && raw[1] == b':') {
+    if (raw.size > 1 && raw[1] == b':' && raw[0].isAsciiLetter()) {
         if (raw.size > 2 && isSlash(raw[2])) {
             return 3
         }
@@ -356,15 +356,29 @@ func getRootLen(path: String @local?): Int64 {
     // "\\\\?\\UNC\\" || "\\\\.\\UNC\\"
     if (raw.size > 7 && (raw[..8].equalsIgnoreCaseAndSlash("\\\\?\\UNC\\") ||
         raw[..8].equalsIgnoreCaseAndSlash("\\\\.\\UNC\\"))) {
-        return countSeparator(raw, idx: 8, cnt: 2)
+        // Keep legacy (non-folding) counting for the device/UNC prefixes: in
+        // "\\\\.\\UNC\\\\\\xx" the separators right after the prefix close the root,
+        // so "xx" remains a normal part (LLT test_path_windows.cj).
+        return countSeparator(raw, idx: 8, cnt: 2, fold: false)
     }
     // "\\\\?\\" || "\\\\.\\"
     if (raw.size > 3 && (raw[..4].equalsIgnoreCaseAndSlash("\\\\?\\") || raw[..4].equalsIgnoreCaseAndSlash("\\\\.\\"))) {
-        return countSeparator(raw, idx: 4, cnt: 1)
+        return countSeparator(raw, idx: 4, cnt: 1, fold: false)
     }
     if (isSlash(raw[0])) {
-        // "\\\\" UNC path
         if (raw.size > 1 && isSlash(raw[1])) {
+            if (raw.size > 2 && isSlash(raw[2])) {
+                // Three or more leading separators: collapse to a single root only when
+                // the leading run is '/' only (e.g. "///a/b", issue #1658); runs
+                // containing '\\' keep the legacy counting fixed by existing tests
+                // (e.g. "\\\\\\\\server\\\\share", "\\\\\\?\\C:").
+                if (raw[0] == b'/' && raw[1] == b'/' && raw[2] == b'/') {
+                    return 1
+                }
+                return countSeparator(raw, idx: 2, cnt: 2, fold: false)
+            }
+            // "\\\\server\\share": fold redundant separators after the server name,
+            // so that "\\\\server\\\\share\\..\\x" keeps "share" inside the root.
             return countSeparator(raw, idx: 2, cnt: 2)
         }
         // "\\"
@@ -377,7 +391,7 @@ func getRootLen(path: String @local?): Int64 {
 func getRootLen(path: String): Int64 {
     let raw = unsafe { path.rawData() }
     // "c:" || "c:\\"
-    if (raw.size > 1 && raw[1] == b':') {
+    if (raw.size > 1 && raw[1] == b':' && raw[0].isAsciiLetter()) {
         if (raw.size > 2 && isSlash(raw[2])) {
             return 3
         }
@@ -386,15 +400,29 @@ func getRootLen(path: String): Int64 {
     // "\\\\?\\UNC\\" || "\\\\.\\UNC\\"
     if (raw.size > 7 && (raw[..8].equalsIgnoreCaseAndSlash("\\\\?\\UNC\\") ||
         raw[..8].equalsIgnoreCaseAndSlash("\\\\.\\UNC\\"))) {
-        return countSeparator(raw, idx: 8, cnt: 2)
+        // Keep legacy (non-folding) counting for the device/UNC prefixes: in
+        // "\\\\.\\UNC\\\\\\xx" the separators right after the prefix close the root,
+        // so "xx" remains a normal part (LLT test_path_windows.cj).
+        return countSeparator(raw, idx: 8, cnt: 2, fold: false)
     }
     // "\\\\?\\" || "\\\\.\\"
     if (raw.size > 3 && (raw[..4].equalsIgnoreCaseAndSlash("\\\\?\\") || raw[..4].equalsIgnoreCaseAndSlash("\\\\.\\"))) {
-        return countSeparator(raw, idx: 4, cnt: 1)
+        return countSeparator(raw, idx: 4, cnt: 1, fold: false)
     }
     if (isSlash(raw[0])) {
-        // "\\\\" UNC path
         if (raw.size > 1 && isSlash(raw[1])) {
+            if (raw.size > 2 && isSlash(raw[2])) {
+                // Three or more leading separators: collapse to a single root only when
+                // the leading run is '/' only (e.g. "///a/b", issue #1658); runs
+                // containing '\\' keep the legacy counting fixed by existing tests
+                // (e.g. "\\\\\\\\server\\\\share", "\\\\\\?\\C:").
+                if (raw[0] == b'/' && raw[1] == b'/' && raw[2] == b'/') {
+                    return 1
+                }
+                return countSeparator(raw, idx: 2, cnt: 2, fold: false)
+            }
+            // "\\\\server\\share": fold redundant separators after the server name,
+            // so that "\\\\server\\\\share\\..\\x" keeps "share" inside the root.
             return countSeparator(raw, idx: 2, cnt: 2)
         }
         // "\\"
@@ -404,9 +432,21 @@ func getRootLen(path: String): Int64 {
 }
 
 @When[os == "Windows" && local_mode_api == "on"]
-func countSeparator(path: Array<Byte> @local?, idx!: Int64, cnt!: Int64): Int64 {
+func countSeparator(path: Array<Byte> @local?, idx!: Int64, cnt!: Int64, fold!: Bool = true): Int64 {
     var n = cnt
-    for (i in idx..path.size where isSlash(path[i])) {
+    var prevSlash = false
+    for (i in idx..path.size) {
+        if (!isSlash(path[i])) {
+            prevSlash = false
+            continue
+        }
+        // When folding, consecutive separators count as one, so that a root like
+        // "\\server\\share" is not cut off in the middle of the server part;
+        // with fold == false the legacy one-per-separator counting is kept.
+        if (fold && prevSlash) {
+            continue
+        }
+        prevSlash = true
         n--
         if (n == 0) {
             return i + 1
@@ -416,9 +456,21 @@ func countSeparator(path: Array<Byte> @local?, idx!: Int64, cnt!: Int64): Int64 
 }
 
 @When[os == "Windows" && local_mode_api != "on"]
-func countSeparator(path: Array<Byte>, idx!: Int64, cnt!: Int64): Int64 {
+func countSeparator(path: Array<Byte>, idx!: Int64, cnt!: Int64, fold!: Bool = true): Int64 {
     var n = cnt
-    for (i in idx..path.size where isSlash(path[i])) {
+    var prevSlash = false
+    for (i in idx..path.size) {
+        if (!isSlash(path[i])) {
+            prevSlash = false
+            continue
+        }
+        // When folding, consecutive separators count as one, so that a root like
+        // "\\server\\share" is not cut off in the middle of the server part;
+        // with fold == false the legacy one-per-separator counting is kept.
+        if (fold && prevSlash) {
+            continue
+        }
+        prevSlash = true
         n--
         if (n == 0) {
             return i + 1
@@ -483,7 +535,7 @@ func fixLongPath(path: String): String {
     }
     let raw = unsafe { path.rawData() }
     // "c:" || "c:\\"
-    if (raw.size > 1 && raw[1] == b':') {
+    if (raw.size > 1 && raw[1] == b':' && raw[0].isAsciiLetter()) {
         return concatPath("\\\\?\\", path)
     }
     // "\\\\?\\UNC\\" || "\\\\.\\UNC\\"
@@ -511,7 +563,7 @@ exclave func fixLongPath(path: String @local!): String @local! {
     }
     let raw = unsafe { path.rawData() }
     // "c:" || "c:\\"
-    if (raw.size > 1 && raw[1] == b':') {
+    if (raw.size > 1 && raw[1] == b':' && raw[0].isAsciiLetter()) {
         return concatPath("\\\\?\\", path)
     }
     // "\\\\?\\UNC\\" || "\\\\.\\UNC\\"
@@ -580,25 +632,38 @@ func fixLongPath(path: String @local?): String @local? {
     path
 }
 
-func callNativeFunc(path: String, nativeFunc: CFunc<(CString) -> CPointer<FsError>>, errMsgPrefix: String): Unit {
+/// Validate the `FsError` returned by a native call and throw `FSException`
+/// with the native error details (error code and message) when it reports a
+/// failure.
+///
+/// # Throws
+/// - [FSException](fs_package_exceptions.md#class-fsexception): if the
+///   native result is null, or reports `rtnCode < 0`.
+func throwOnFsError(resultptr: CPointer<FsError>, msg: String): Unit {
     unsafe {
-        let cPath = LibC.mallocCString(path)
-        let resultptr = nativeFunc(cPath)
         if (resultptr.isNull()) {
-            LibC.free(cPath)
             throw FSException("Memory allocation failed in native code.")
         }
         let result = resultptr.read()
         LibC.free(resultptr)
-        LibC.free(cPath)
         if (result.rtnCode < 0) {
             try {
                 let errMessage = result.msg.toString()
-                throw FSException("${errMsgPrefix}: error code '${result.rtnCode}', ${errMessage.trimAscii()}.")
+                throw FSException("${msg}: error code '${result.rtnCode}', ${errMessage.trimAscii()}.")
             } finally {
                 LibC.free(result.msg)
             }
         }
+        LibC.free(result.msg)
+    }
+}
+
+func callNativeFunc(path: String, nativeFunc: CFunc<(CString) -> CPointer<FsError>>, errMsgPrefix: String): Unit {
+    unsafe {
+        let cPath = LibC.mallocCString(path)
+        let resultptr = nativeFunc(cPath)
+        LibC.free(cPath)
+        throwOnFsError(resultptr, errMsgPrefix)
     }
 }
 
@@ -614,6 +679,29 @@ func callNativeFunc(
             if (ret < 0) {
                 throw FSException("${msg} for paths '${path1}' and '${path2}': native function returned error code '${ret}'.")
             }
+        }
+    }
+}
+
+/**
+ * Invoke a native function that takes two paths and reports failures
+ * through `FsError`, throwing `FSException` with the native error details
+ * (error code and message) when the native call fails or reports an error.
+ *
+ * # Throws
+ * - [FSException](fs_package_exceptions.md#class-fsexception): if the
+ *   native function cannot be invoked, or reports `rtnCode < 0`.
+ */
+func callNativeFunc(
+    path1: String,
+    path2: String,
+    nativeFunction: CFunc<(CString, CString) -> CPointer<FsError>>,
+    msg: String
+): Unit {
+    unsafe {
+        try (cPath1 = LibC.mallocCString(path1).asResource(), cPath2 = LibC.mallocCString(path2).asResource()) {
+            let resultptr = nativeFunction(cPath1.value, cPath2.value)
+            throwOnFsError(resultptr, msg)
         }
     }
 }

@@ -507,6 +507,10 @@ public func printStackTrace(): Unit
 
 Function: Prints stack trace to console.
 
+> **Note:**
+>
+> The stack trace report is not atomic; it is written to the standard error stream in multiple segments. When called concurrently (e.g., multiple threads printing stack traces at the same time, or the standard error stream shared with other output), the content written by different callers may interleave, tearing a single report. If a complete report is required, the caller should apply its own locking.
+
 Example:
 
 <!-- run -->
@@ -2284,6 +2288,10 @@ public open func printStackTrace(): Unit
 
 Function: Prints stack trace to console.
 
+> **Note:**
+>
+> The stack trace report is not atomic; it is written to the standard error stream in multiple segments. When called concurrently (e.g., multiple threads printing stack traces at the same time, or the standard error stream shared with other output), the content written by different callers may interleave, tearing a single report. If a complete report is required, the caller should apply its own locking.
+
 Example:
 
 <!-- compile -->
@@ -2422,7 +2430,11 @@ extend Error {
 public class StackOverflowError <: Error
 ```
 
-Function: Represents the error class for stack overflow errors. This class cannot be inherited or instantiated but can be caught.
+Function: Represents a stack overflow. You can catch this error, but you cannot subclass or instantiate it.
+
+> **Note:**
+>
+> A stack overflow does not always result in a `StackOverflowError`. For example, when a thread created in C calls a Cangjie function or a closure runs in `exclusiveScope`, the code uses the OS thread stack. If this stack is exhausted, the process may crash without throwing `StackOverflowError`.
 
 Parent Type:
 
@@ -2467,6 +2479,10 @@ public override func printStackTrace(): Unit
 ```
 
 Function: Prints stack trace information to the console.
+
+> **Note:**
+>
+> The stack trace report is not atomic; it is written to the standard error stream in multiple segments. When called concurrently (e.g., multiple threads printing stack traces at the same time, or the standard error stream shared with other output), the content written by different callers may interleave, tearing a single report. If a complete report is required, the caller should apply its own locking.
 
 Example:
 
